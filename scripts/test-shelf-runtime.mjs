@@ -187,6 +187,27 @@ try {
     assert.ok(result.width <= result.viewport + 2, JSON.stringify(result));
   });
 
+  await test('the 320px masthead fits when the condensed display font is unavailable', async page => {
+    await page.setViewportSize({ width: 320, height: 740 });
+    const result = await page.evaluate(() => {
+      document.documentElement.style.setProperty('--display', 'Arial, sans-serif');
+      return { width: document.body.scrollWidth, viewport: innerWidth, actions: document.querySelector('.header-actions').getBoundingClientRect().right };
+    });
+    assert.ok(result.width <= result.viewport + 2, JSON.stringify(result));
+  });
+
+  await test('reader recovery messages and long notifications fit a 320px screen', async page => {
+    await page.setViewportSize({ width: 320, height: 740 });
+    const result = await page.evaluate(() => {
+      showToast('Showing saved issues · Comic Book Plus / long series name');
+      const doc = { source: 'comicbookplus', identifier: 'comicbookplus:77', title: 'Demo Comics #1', pages: 32, readerKind: 'sequential-images', readable: true, access: 'full', viewerBase: 'https://box01.comicbookplus.com/viewer/aa/aabb' };
+      openReader(doc.title, null, null, doc, [doc]);
+      setReaderStatus('averylongunbrokenprovideridentifierthatshouldnotpushthereaderoutsideitsviewport');
+      return { width: document.body.scrollWidth, viewport: innerWidth, overflow: [...document.querySelectorAll('#reader *,#toast')].filter(el => el.getBoundingClientRect().right > innerWidth + 2).map(el => ({ name: el.id || el.className, right: el.getBoundingClientRect().right })) };
+    });
+    assert.ok(result.width <= result.viewport + 2, JSON.stringify(result));
+  });
+
   await test('provider issue metadata reaches the shelf without losing taxonomy or dates', async page => {
     await page.route('**/api/catalog?**', route => route.fulfill({ contentType: 'application/json', body: JSON.stringify({ total: 1, items: [{ id: 'archive:nintendo-7', source: 'archive', title: 'Nintendo Power', year: '1988', series: 'Nintendo Power', issue: '7', volume: '2', sourceUrl: 'https://archive.org/details/nintendo-7', readerUrl: 'https://archive.org/stream/nintendo-7', readable: true, access: 'full', readerKind: 'ia-bookreader', metadata: { date: '1988-07-01', collection: ['magazine_rack', 'gamemagazines'], subject: ['Nintendo', 'magazines'] } }] }) }));
     const result = await page.evaluate(async () => {

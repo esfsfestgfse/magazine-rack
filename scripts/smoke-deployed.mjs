@@ -151,6 +151,7 @@ async function checkMobile(label) {
       bottomNavVisible: Boolean(rect?.width && rect?.height && rect.top < innerHeight && rect.bottom > 0 && style.display !== 'none' && style.visibility !== 'hidden'),
       reader: document.getElementById('reader').classList.contains('open'),
       headerWidth: document.querySelector('.reader-header')?.getBoundingClientRect().width,
+      overflowElements: [...document.querySelectorAll('#reader *,#toast,.shelf-header-actions')].filter(el => el.getBoundingClientRect().right > innerWidth + 2 && el.getClientRects().length).slice(0, 12).map(el => ({ name: el.id || el.className, right: el.getBoundingClientRect().right, width: el.getBoundingClientRect().width })),
     };
   });
   report.stages.push({ stage: label, mobile: metrics });

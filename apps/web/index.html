@@ -1442,6 +1442,8 @@
       .scroll-top-btn { right: 14px; bottom: 84px; }
     }
     @media (max-width: 500px) {
+      .header-row { flex-wrap: wrap; row-gap: 10px; }
+      .header-actions { max-width: 100%; flex-wrap: wrap; }
       .shelf-header { flex-wrap: wrap; row-gap: 12px; }
       .shelf-title { min-width: 0; flex: 1 1 100%; overflow-wrap: anywhere; }
       .shelf-header-actions { width: 100%; flex-wrap: wrap; }
@@ -6390,7 +6392,7 @@
     // PWA: register the hosted shell worker. Provider content and API
     // responses stay network-only so stale scans never masquerade as live.
     if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0) {
-      navigator.serviceWorker.register('./sw.js?v=19').catch(function() {});
+      navigator.serviceWorker.register('./sw.js?v=20').catch(function() {});
     }
   </script>
 </body>
