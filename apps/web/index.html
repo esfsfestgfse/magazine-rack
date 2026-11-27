@@ -2302,17 +2302,35 @@
     const FAVORITES_KEY = 'magazine-rack-favorites-v1';
     const PREFS_KEY = 'magazine-rack-prefs-v1';
     const OPEN_LIBRARY_STATE_KEY = 'magazine-rack-openlibrary-v1';
-    let library = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
-    let history = JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]');
-    let favorites = JSON.parse(localStorage.getItem(FAVORITES_KEY) || '[]');
-    let prefs = JSON.parse(localStorage.getItem(PREFS_KEY) || '{"wall":false,"hidden":{},"pinned":{}}');
+    function readStoredJson(key, fallback) {
+      try {
+        var raw = localStorage.getItem(key);
+        return raw == null ? fallback : JSON.parse(raw);
+      } catch (error) { return fallback; }
+    }
+
+    function writeStoredJson(key, value) {
+      try { localStorage.setItem(key, JSON.stringify(value)); return true; }
+      catch (error) { return false; }
+    }
+
+    function storedIssues(key) {
+      var value = readStoredJson(key, []);
+      if (!Array.isArray(value)) return [];
+      return value.filter(function(item) { return item && typeof item === 'object' && !Array.isArray(item); }).map(function(item) {
+        return Object.assign({}, item, { title: typeof item.title === 'string' ? item.title : 'Untitled issue' });
+      });
+    }
+
+    let library = storedIssues(STORAGE_KEY);
+    let history = storedIssues(HISTORY_KEY);
+    let favorites = storedIssues(FAVORITES_KEY);
+    let prefs = readStoredJson(PREFS_KEY, { wall: false, hidden: {}, pinned: {} });
     let openLibraryConnection = 'not-started';
     try { openLibraryConnection = localStorage.getItem(OPEN_LIBRARY_STATE_KEY) || 'not-started'; } catch (e) {}
-    if (!Array.isArray(library)) library = [];
-    if (!Array.isArray(history)) history = [];
-    if (!Array.isArray(favorites)) favorites = [];
-    if (!prefs.hidden) prefs.hidden = {};
-    if (!prefs.pinned) prefs.pinned = {};
+    if (!prefs || typeof prefs !== 'object' || Array.isArray(prefs)) prefs = { wall: false, hidden: {}, pinned: {} };
+    if (!prefs.hidden || typeof prefs.hidden !== 'object' || Array.isArray(prefs.hidden)) prefs.hidden = {};
+    if (!prefs.pinned || typeof prefs.pinned !== 'object' || Array.isArray(prefs.pinned)) prefs.pinned = {};
     // User Europeana personal API key
     try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch (e) {}
     let currentDecade = '';
@@ -2320,20 +2338,20 @@
     let currentFormat = '';
 
     function savePrefs() {
-      localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+      writeStoredJson(PREFS_KEY, prefs);
     }
 
     function saveLibrary() {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(library));
+      writeStoredJson(STORAGE_KEY, library);
       updateStats();
     }
 
     function saveHistory() {
-      localStorage.setItem(HISTORY_KEY, JSON.stringify(history.slice(0, 30)));
+      writeStoredJson(HISTORY_KEY, history.slice(0, 30));
     }
 
     function saveFavorites() {
-      localStorage.setItem(FAVORITES_KEY, JSON.stringify(favorites.slice(0, 200)));
+      writeStoredJson(FAVORITES_KEY, favorites.slice(0, 200));
       updateStats();
     }
 
@@ -3320,7 +3338,7 @@
 
     function fetchWithTimeout(url, options, timeoutMs) {
       var controller = new AbortController();
-      var timer = setTimeout(function() { controller.abort(); }, timeoutMs || 7000);
+      var timer;
       var externalSignal = options && options.signal;
       var abortExternal = function() { controller.abort(); };
       if (externalSignal) {
@@ -3328,7 +3346,25 @@
         else externalSignal.addEventListener('abort', abortExternal, { once: true });
       }
       var requestOptions = Object.assign({}, options || {}, { signal: controller.signal });
-      return fetch(url, requestOptions).finally(function() { clearTimeout(timer); });
+      var deadline = new Promise(function(resolve, reject) {
+        timer = setTimeout(function() {
+          // A deadline is a provider failure, not a cancelled user request.
+          // Keep that distinction so loadShelf shows recovery controls.
+          reject(new DOMException('Source response timed out', 'TimeoutError'));
+          controller.abort();
+        }, timeoutMs || 7000);
+      });
+      var request = fetch(url, requestOptions).then(async function(response) {
+        // fetch resolves at headers. All callers here consume catalog/metadata
+        // bodies; keep the deadline active until those bytes have arrived too.
+        if (!response.body) return response;
+        var body = await response.blob();
+        return new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
+      });
+      return Promise.race([request, deadline]).finally(function() {
+        clearTimeout(timer);
+        if (externalSignal) externalSignal.removeEventListener('abort', abortExternal);
+      });
     }
 
     function recordMonthDay(value) {
@@ -6484,7 +6520,7 @@
     // PWA: register the hosted shell worker. Provider content and API
     // responses stay network-only so stale scans never masquerade as live.
     if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0) {
-      navigator.serviceWorker.register('./sw.js?v=21').catch(function() {});
+      navigator.serviceWorker.register('./sw.js?v=22').catch(function() {});
     }
   </script>
 </body>

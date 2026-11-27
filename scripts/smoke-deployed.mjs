@@ -17,10 +17,14 @@ const digest = (body) => createHash('sha256').update(body.toString().replace(/\r
 const expectedHash = digest(await readFile(new URL('../apps/web/index.html', import.meta.url)));
 const browser = await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || undefined, headless: true });
 const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, ...(preview ? { serviceWorkers: 'block' } : {}) });
+const blockStorageWrites = process.env.SMOKE_BLOCK_STORAGE_WRITES === '1';
+if (blockStorageWrites) await context.addInitScript(() => {
+  Storage.prototype.setItem = function() { throw new DOMException('Storage quota exhausted', 'QuotaExceededError'); };
+});
 const page = await context.newPage();
 page.setDefaultTimeout(15_000);
 if (preview) await page.route(url => url.origin === target.origin && (url.pathname === target.pathname || url.pathname.endsWith('/index.html')), route => route.fulfill({ contentType: 'text/html', path: resolve('apps/web/index.html') }));
-const report = { ok: false, targetUrl: target.href, release, stages: [], pageErrors: [], failures: [] };
+const report = { ok: false, targetUrl: target.href, release, blockStorageWrites, stages: [], pageErrors: [], failures: [] };
 const startupImages = [];
 page.on('request', request => { if (request.resourceType() === 'image') startupImages.push(request.url()); });
 page.on('pageerror', (error) => report.pageErrors.push(error.message));
@@ -226,11 +230,12 @@ try {
   report.stages.push({ stage: 'visible-covers', startupImageRequests: startupImages.length, loaded: true });
   await page.screenshot({ path: resolve(artifacts, 'desktop-covers.png') });
   const saved = await page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith('mr:shelf-snapshot:') && JSON.parse(localStorage.getItem(key))?.docs?.length));
-  assert.ok(saved.length > 0, 'cold load did not persist shelf snapshots');
+  if (blockStorageWrites) assert.equal(saved.length, 0, 'the blocked-storage scenario unexpectedly persisted a snapshot');
+  else assert.ok(saved.length > 0, 'cold load did not persist shelf snapshots');
   // Reuse the same context: exercise actual saved issues plus background refresh.
   await page.setViewportSize({ width: 390, height: 844 });
   await navigate();
-  await checkShelves('cache-restore-and-refresh');
+  await checkShelves(blockStorageWrites ? 'reload-without-writable-storage' : 'cache-restore-and-refresh');
   await refreshShelf('newspapers');
   await refreshShelf('comicbookplus');
   await checkShelves('after-forced-refresh');

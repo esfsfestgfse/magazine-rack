@@ -10,6 +10,12 @@ const webRoot = new URL('../apps/web/', import.meta.url);
 const server = createServer(async (req, res) => {
   try {
     const path = new URL(req.url, 'http://localhost').pathname;
+    if (path === '/api/catalog' && new URL(req.url, 'http://localhost').searchParams.get('q') === 'stalled-body') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.write('{"items":[');
+      setTimeout(() => res.end('],"total":0}'), 1500).unref();
+      return;
+    }
     const name = path === '/' ? 'index.html' : path.slice(1);
     const body = await readFile(new URL(name, webRoot));
     res.writeHead(200, { 'Content-Type': name.endsWith('.html') ? 'text/html' : name.endsWith('.json') ? 'application/json' : 'text/javascript' });
@@ -22,10 +28,21 @@ const browser = await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL 
 const failures = [];
 let testCount = 0;
 
-async function test(name, run) {
+async function test(name, run, options = {}) {
   testCount++;
   const context = await browser.newContext({ serviceWorkers: 'block' });
   const page = await context.newPage();
+  const startupErrors = [];
+  page.on('pageerror', error => startupErrors.push(error.message));
+  if (options.storage) await context.addInitScript(values => {
+    Object.entries(values).forEach(([key, value]) => localStorage.setItem(key, value));
+  }, options.storage);
+  if (options.blockStorage) await context.addInitScript(() => {
+    Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('Storage is blocked', 'SecurityError'); } });
+  });
+  if (options.blockWrites) await context.addInitScript(() => {
+    Storage.prototype.setItem = function() { throw new DOMException('Storage quota exhausted', 'QuotaExceededError'); };
+  });
   await page.route('**/*', async route => {
     if (new URL(route.request().url()).origin === origin) return route.continue();
     if (route.request().resourceType() === 'image') return route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="900"><rect width="600" height="900" fill="#446"/></svg>' });
@@ -33,6 +50,7 @@ async function test(name, run) {
   });
   try {
     await page.goto(origin, { waitUntil: 'domcontentloaded' });
+    assert.deepEqual(startupErrors, [], 'startup must not abort before shelf loading');
     await page.evaluate(() => {
       backgroundShelfToken++;
       if (shelfObserver) shelfObserver.disconnect();
@@ -60,6 +78,44 @@ async function test(name, run) {
 }
 
 try {
+  for (const [name, options] of [
+    ['invalid saved JSON', { storage: { 'magazine-rack-history-v1': '{broken json' } }],
+    ['null legacy preferences', { storage: { 'magazine-rack-prefs-v1': 'null' } }],
+    ['invalid history entries', { storage: { 'magazine-rack-history-v1': '[null,7,"old"]' } }],
+    ['unavailable browser storage', { blockStorage: true }],
+    ['a full browser cache', { blockWrites: true }]
+  ]) await test('startup survives ' + name, async page => {
+    const result = await page.evaluate(async () => {
+      await loadShelf(fixtureShelf, '', true);
+      return { shelves: document.querySelectorAll('#shelves > .shelf').length, cards: document.querySelectorAll('#track-gaming .cover-card[data-item-id]').length };
+    });
+    assert.deepEqual(result, { shelves: 52, cards: 2 });
+  }, options);
+
+  await test('the catalog deadline covers a response body that stalls after its headers', async page => {
+    const result = await page.evaluate(async origin => {
+      window.MR_CONFIG.apiBaseUrl = origin;
+      FEED_TIMEOUT_MS = 100;
+      const result = await Promise.race([
+        fetchConnectedShelfPage({ id: 'stalled', query: 'stalled-body' }, 1, '').then(() => 'resolved', () => 'rejected'),
+        new Promise(resolve => setTimeout(() => resolve('still waiting'), 700))
+      ]);
+      return result;
+    }, origin);
+    assert.equal(result, 'rejected');
+  });
+
+  await test('a stalled catalog leaves a retry action instead of a permanent spinner or blank rack', async page => {
+    const result = await page.evaluate(async origin => {
+      window.MR_CONFIG.apiBaseUrl = origin;
+      FEED_TIMEOUT_MS = 100;
+      fetchShelfPage = originalFetchShelfPage;
+      const outcome = await loadShelf({ ...fixtureShelf, query: 'stalled-body' }, '', true);
+      return { reason: outcome.reason, loading: shelfState.gaming.loading, retry: !!document.querySelector('#track-gaming .shelf-retry'), spinner: !!document.querySelector('#track-gaming .shelf-loading') };
+    }, origin);
+    assert.deepEqual(result, { reason: 'error', loading: false, retry: true, spinner: false });
+  });
+
   await test('offscreen shelves do not download covers until they approach the viewport', async page => {
     const requests = [];
     page.on('request', request => { if (/services\/img\/nintendo-/.test(request.url())) requests.push(request.url()); });
