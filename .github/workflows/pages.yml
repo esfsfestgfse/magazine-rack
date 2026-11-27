@@ -1,36 +1,69 @@
 name: Deploy web to GitHub Pages
 
 on:
-  push:
-    branches:
-      - main
+  # Publish the shell only after the matching production API deployment succeeds.
+  workflow_run:
+    workflows: [Deploy API Worker]
+    branches: [main]
+    types: [completed]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: pages-${{ github.ref }}
-  cancel-in-progress: true
+  group: pages-production
+  cancel-in-progress: false
 
 jobs:
   build:
     name: Build Pages artifact
-    if: github.ref == 'refs/heads/main'
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
+    outputs:
+      release_sha: ${{ steps.source.outputs.sha }}
     permissions:
       contents: read
       pages: write
     steps:
       - name: Check out source
         uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Record the release revision
+        id: source
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Use Node.js 22
         uses: actions/setup-node@v5
         with:
           node-version: 22
           check-latest: false
+
+      - name: Use pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.11.0
+
+      - name: Install locked development dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Validate repository and API behavior
+        run: npm run check
+
+      - name: Install Chromium for browser regressions
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Validate standalone shelf behavior before publishing
+        env:
+          PLAYWRIGHT_CHANNEL: chromium
+        run: node scripts/test-shelf-runtime.mjs
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
@@ -83,11 +116,19 @@ jobs:
           NODE
 
       - name: Build canonical standalone artifact
+        env:
+          RELEASE_SHA: ${{ steps.source.outputs.sha }}
         run: |
           rm -rf dist
           mkdir -p dist/data
           cp apps/web/index.html apps/web/config.js apps/web/manifest.json apps/web/icon.svg apps/web/sw.js dist/
           cp -R apps/web/data/. dist/data/
+          node --input-type=module <<'NODE'
+          import { createHash } from 'node:crypto';
+          import { readFile, writeFile } from 'node:fs/promises';
+          const sha256 = createHash('sha256').update(await readFile('dist/index.html')).digest('hex');
+          await writeFile('dist/release.json', JSON.stringify({ sha: process.env.RELEASE_SHA, entrypoint: 'index.html', sha256 }) + '\n');
+          NODE
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
@@ -97,9 +138,10 @@ jobs:
   deploy:
     name: Publish Pages artifact
     needs: build
-    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      page_url: ${{ steps.deployment.outputs.page_url }}
     permissions:
       pages: write
       id-token: write
@@ -110,3 +152,11 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
+
+  smoke:
+    name: Verify the published release
+    needs: [build, deploy]
+    uses: ./.github/workflows/post-release-smoke.yml
+    with:
+      release_sha: ${{ needs.build.outputs.release_sha }}
+      page_url: ${{ needs.deploy.outputs.page_url }}

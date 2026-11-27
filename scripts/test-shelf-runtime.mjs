@@ -1,0 +1,209 @@
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { chromium } from 'playwright';
+
+// Exercise the shipped standalone runtime in a real browser. Only the slow,
+// external provider boundary is replaced; DOM, snapshots and request state run
+// unchanged. These fixtures reproduce reload/refresh regressions without IA.
+const webRoot = new URL('../apps/web/', import.meta.url);
+const server = createServer(async (req, res) => {
+  try {
+    const path = new URL(req.url, 'http://localhost').pathname;
+    const name = path === '/' ? 'index.html' : path.slice(1);
+    const body = await readFile(new URL(name, webRoot));
+    res.writeHead(200, { 'Content-Type': name.endsWith('.html') ? 'text/html' : name.endsWith('.json') ? 'application/json' : 'text/javascript' });
+    res.end(body);
+  } catch { res.writeHead(404); res.end(); }
+});
+await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+const origin = `http://127.0.0.1:${server.address().port}`;
+const browser = await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || 'chrome', headless: true });
+const failures = [];
+let testCount = 0;
+
+async function test(name, run) {
+  testCount++;
+  const context = await browser.newContext({ serviceWorkers: 'block' });
+  const page = await context.newPage();
+  await page.route('**/*', async route => {
+    if (new URL(route.request().url()).origin === origin) return route.continue();
+    if (route.request().resourceType() === 'image') return route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="900"><rect width="600" height="900" fill="#446"/></svg>' });
+    return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ response: { docs: [], numFound: 0 }, items: [], total: 0 }) });
+  });
+  try {
+    await page.goto(origin, { waitUntil: 'domcontentloaded' });
+    await page.evaluate(() => {
+      backgroundShelfToken++;
+      if (shelfObserver) shelfObserver.disconnect();
+      Object.values(shelfState).forEach(state => {
+        state.requestToken++;
+        state.controller?.abort();
+        state.loading = false;
+      });
+      window.fixtureDocs = [
+        { source: 'ia', identifier: 'nintendo-1', title: 'Nintendo Power #1', date: '1988-07-01', subject: ['magazines'], imagecount: 100, access: 'full' },
+        { source: 'ia', identifier: 'nintendo-2', title: 'Nintendo Power #2', date: '1988-09-01', subject: ['magazines'], imagecount: 100, access: 'full' }
+      ];
+      window.fixtureShelf = SHELVES.find(s => s.id === 'gaming');
+      shelfState.gaming = { page: 0, extraQuery: '', queryKey: 'gaming|', total: 0, loading: false, requestToken: 0, controller: null, hasMore: true, seenKeys: {}, docs: [] };
+      document.getElementById('track-gaming').innerHTML = '';
+      fetchShelfPage = async () => ({ docs: fixtureDocs, numFound: 60 });
+    });
+    await run(page);
+    console.log(`PASS ${name}`);
+  } catch (error) {
+    failures.push(name);
+    console.error(`FAIL ${name}: ${error.message}`);
+  } finally { await context.close(); }
+}
+
+try {
+  await test('restoring an older snapshot removes repeated issues', async page => {
+    const count = await page.evaluate(() => {
+      localStorage.setItem(shelfSnapshotKey(fixtureShelf, ''), JSON.stringify({ savedAt: Date.now(), total: 60, docs: [fixtureDocs[0], fixtureDocs[0], fixtureDocs[1]] }));
+      hydrateShelfSnapshot(fixtureShelf, '');
+      return document.querySelectorAll('#track-gaming .cover-card').length;
+    });
+    assert.equal(count, 2);
+  });
+
+  await test('a returning reader can use the last good shelf after a provider outage', async page => {
+    const count = await page.evaluate(() => {
+      localStorage.setItem(shelfSnapshotKey(fixtureShelf, ''), JSON.stringify({ savedAt: Date.now() - 60 * 24 * 60 * 60 * 1000, total: 60, docs: fixtureDocs }));
+      hydrateShelfSnapshot(fixtureShelf, '');
+      return document.querySelectorAll('#track-gaming .cover-card').length;
+    });
+    assert.equal(count, 2);
+  });
+
+  await test('refresh replaces a hydrated page without appending duplicate cards', async page => {
+    const result = await page.evaluate(async () => {
+      localStorage.setItem(shelfSnapshotKey(fixtureShelf, ''), JSON.stringify({ savedAt: Date.now(), total: 60, docs: fixtureDocs }));
+      hydrateShelfSnapshot(fixtureShelf, '');
+      await loadShelf(fixtureShelf, '', true, true);
+      await loadShelf(fixtureShelf, '', true, true);
+      return { cards: document.querySelectorAll('#track-gaming .cover-card').length, docs: shelfState.gaming.docs.length };
+    });
+    assert.deepEqual(result, { cards: 2, docs: 2 });
+  });
+
+  await test('a failed refresh preserves cards and restores pagination', async page => {
+    const result = await page.evaluate(async () => {
+      await loadShelf(fixtureShelf, '', true);
+      fetchShelfPage = async () => { throw new Error('Provider HTTP 429'); };
+      await loadShelf(fixtureShelf, '', true, true);
+      return { cards: document.querySelectorAll('#track-gaming .cover-card').length, more: !!document.querySelector('#track-gaming [data-loadmore]'), loading: shelfState.gaming.loading, total: shelfState.gaming.total };
+    });
+    assert.deepEqual(result, { cards: 2, more: true, loading: false, total: 60 });
+  });
+
+  await test('an empty refresh preserves the last good shelf and reports no update', async page => {
+    const result = await page.evaluate(async () => {
+      await loadShelf(fixtureShelf, '', true);
+      fetchShelfPage = async () => ({ docs: [], numFound: 0 });
+      const outcome = await loadShelf(fixtureShelf, '', true, true);
+      return { docs: shelfState.gaming.docs.length, cards: document.querySelectorAll('#track-gaming .cover-card').length, ok: outcome?.ok, total: shelfState.gaming.total };
+    });
+    assert.deepEqual(result, { docs: 2, cards: 2, ok: false, total: 60 });
+  });
+
+  await test('newspaper snapshots reject yesterday and retain only the requested day', async page => {
+    const result = await page.evaluate(() => {
+      const shelf = SHELVES.find(s => s.id === 'newspapers');
+      const day = currentNewspaperMonthDay();
+      const wrong = day === '01-01' ? '01-02' : '01-01';
+      localStorage.setItem(shelfSnapshotKey(shelf, ''), JSON.stringify({ savedAt: Date.now(), total: 100, docs: [
+        { source: 'ia', identifier: 'old-paper', title: 'Daily News 1940-' + wrong, date: '1940-' + wrong, imagecount: 8, access: 'full' },
+        { source: 'ia', identifier: 'today-paper', title: 'Daily News 1940-' + day, date: '1940-' + day, imagecount: 8, access: 'full' }
+      ] }));
+      hydrateShelfSnapshot(shelf, '');
+      return shelfState.newspapers.docs.map(doc => doc.identifier);
+    });
+    assert.deepEqual(result, ['today-paper']);
+  });
+
+  await test('snapshot round trip retains the sequential reader contract', async page => {
+    const result = await page.evaluate(() => {
+      const shelf = SHELVES.find(s => s.id === 'comicbookplus');
+      const doc = { source: 'comicbookplus', identifier: 'comicbookplus:77', title: 'Demo Comics #1', pages: 32, readerKind: 'sequential-images', readable: true, access: 'full', viewerBase: 'https://box01.comicbookplus.com/viewer/aa/aabb', metadata: { viewerBase: 'https://box01.comicbookplus.com/viewer/aa/aabb', pageCount: 32 } };
+      saveShelfSnapshot(shelf, '', { docs: [doc], total: 32 });
+      hydrateShelfSnapshot(shelf, '');
+      const restored = shelfState.comicbookplus.docs[0];
+      return { viewerBase: restored.viewerBase, readerKind: restored.readerKind, readable: restored.readable };
+    });
+    assert.deepEqual(result, { viewerBase: 'https://box01.comicbookplus.com/viewer/aa/aabb', readerKind: 'sequential-images', readable: true });
+  });
+
+  await test('See all opens the issue browser for the clicked shelf', async page => {
+    await page.evaluate(() => loadShelf(fixtureShelf, '', true));
+    await page.locator('#shelf-gaming .shelf-see-all').click();
+    assert.equal(await page.locator('#issues-browser').evaluate(el => el.classList.contains('open')), true);
+    assert.equal(await page.locator('#issues-grid .cover-card').count(), 2);
+  });
+
+  await test('changing discovery filters cancels an outstanding shelf request', async page => {
+    const result = await page.evaluate(async () => {
+      let finish;
+      fetchShelfPage = async shelf => shelf.id === 'gaming' ? new Promise(resolve => { finish = resolve; }) : { docs: [], numFound: 0 };
+      const pending = loadShelf(fixtureShelf, '', true);
+      const controller = shelfState.gaming.controller;
+      currentSearch = 'new discovery query';
+      loadAllShelves();
+      const aborted = controller.signal.aborted;
+      finish({ docs: fixtureDocs, numFound: 60 });
+      const outcome = await pending;
+      return { aborted, reason: outcome.reason };
+    });
+    assert.deepEqual(result, { aborted: true, reason: 'cancelled' });
+  });
+
+  await test('the phone reader fits its controls and restores the saved page', async page => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.evaluate(() => {
+      const doc = { source: 'comicbookplus', identifier: 'comicbookplus:77', title: 'Demo Comics #1', pages: 32, readerKind: 'sequential-images', readable: true, access: 'full', viewerBase: 'https://box01.comicbookplus.com/viewer/aa/aabb' };
+      openReader(doc.title, null, null, doc, [doc]);
+    });
+    const frame = page.frameLocator('#reader-frame');
+    await frame.locator('#page-status').waitFor();
+    const size = await frame.locator('html').evaluate(el => ({ viewport: window.innerWidth, width: el.scrollWidth }));
+    assert.ok(size.width <= size.viewport + 2, `reader overflow: ${size.width}px at ${size.viewport}px`);
+    await page.setViewportSize({ width: 320, height: 740 });
+    const narrow = await frame.locator('html').evaluate(el => ({ viewport: innerWidth, width: el.scrollWidth }));
+    assert.ok(narrow.width <= narrow.viewport + 2, `reader overflow: ${narrow.width}px at ${narrow.viewport}px`);
+    await frame.locator('#page-next').click();
+    await page.waitForFunction(() => readReaderProgress(readerState.doc)?.page === 2);
+    await page.evaluate(() => { const doc = readerState.doc; closeReader(); openReader(doc.title, null, null, doc, [doc]); });
+    await page.waitForFunction(() => document.getElementById('reader-frame').contentDocument?.getElementById('page-status')?.textContent === '2 / 31');
+    assert.equal(await frame.locator('#page-status').textContent(), '2 / 31');
+  });
+
+  await test('phone shelf headers do not create horizontal overflow', async page => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const result = await page.evaluate(() => {
+      document.querySelectorAll('.shelf-count').forEach(el => { el.textContent = '624,642 available'; });
+      return { width: document.body.scrollWidth, viewport: innerWidth, elements: [...document.querySelectorAll('.shelf-header-actions,.shelf-header,.header-row,.hero,.series-hub,.series-feature,.bottom-nav')].map(el => ({ name: el.className, right: el.getBoundingClientRect().right, text: el.textContent.slice(0, 40) })).filter(el => el.right > innerWidth + 2).sort((a, b) => b.right - a.right).slice(0, 8) };
+    });
+    assert.ok(result.width <= result.viewport + 2, JSON.stringify(result));
+  });
+
+  await test('provider issue metadata reaches the shelf without losing taxonomy or dates', async page => {
+    await page.route('**/api/catalog?**', route => route.fulfill({ contentType: 'application/json', body: JSON.stringify({ total: 1, items: [{ id: 'archive:nintendo-7', source: 'archive', title: 'Nintendo Power', year: '1988', series: 'Nintendo Power', issue: '7', volume: '2', sourceUrl: 'https://archive.org/details/nintendo-7', readerUrl: 'https://archive.org/stream/nintendo-7', readable: true, access: 'full', readerKind: 'ia-bookreader', metadata: { date: '1988-07-01', collection: ['magazine_rack', 'gamemagazines'], subject: ['Nintendo', 'magazines'] } }] }) }));
+    const result = await page.evaluate(async () => {
+      const { docs } = await fetchConnectedShelfPage(fixtureShelf, 1, '');
+      const doc = docs[0];
+      return { series: doc.series, issue: doc.issue, volume: doc.volume, issueDate: doc.issueDate, collection: doc.collection, subject: doc.subject };
+    });
+    assert.deepEqual(result, { series: 'Nintendo Power', issue: '7', volume: '2', issueDate: '1988-07-01', collection: ['magazine_rack', 'gamemagazines'], subject: ['Nintendo', 'magazines'] });
+  });
+
+  await test('issue grouping does not turn fragments of normal words into issue numbers', async page => {
+    const labels = await page.evaluate(() => ['Superhuman Technology', 'Ancestral Genomes', 'Origin', 'Demo Comics Volume 4'].map(title => issueIdentity({ title }).issueLabel));
+    assert.deepEqual(labels, ['', '', '', 'Vol. 4']);
+  });
+} finally {
+  await browser.close();
+  await new Promise(resolve => server.close(resolve));
+}
+if (failures.length) process.exitCode = 1;
+console.log(`${testCount - failures.length}/${testCount} standalone shelf regressions passed.`);

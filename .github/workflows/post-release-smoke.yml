@@ -1,0 +1,70 @@
+name: Verify published Magazine Rack release
+
+on:
+  workflow_call:
+    inputs:
+      release_sha:
+        description: Exact revision contained in the Pages artifact
+        required: true
+        type: string
+      page_url:
+        description: URL returned by the Pages deployment
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      release_sha:
+        description: Published revision (defaults to the selected main revision)
+        required: false
+        type: string
+      page_url:
+        description: Canonical Pages URL
+        default: https://esfsfestgfse.github.io/magazine-rack/
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the published revision
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.release_sha || github.sha }}
+
+      - name: Use Node.js 22
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Use pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.11.0
+
+      - name: Install locked development dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Chromium
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Verify the actual standalone release in Chromium
+        env:
+          MAGAZINE_RACK_URL: ${{ inputs.page_url }}
+          MAGAZINE_RACK_EXPECTED_SHA: ${{ inputs.release_sha || github.sha }}
+          MAGAZINE_RACK_SMOKE_TIMEOUT_MS: 180000
+        run: node scripts/smoke-deployed.mjs
+
+      - name: Preserve browser observations
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: deployed-smoke-${{ inputs.release_sha || github.sha }}-${{ github.run_attempt }}
+          path: artifacts/deployed-smoke/
+          if-no-files-found: warn
+          retention-days: 7

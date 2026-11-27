@@ -1442,6 +1442,10 @@
       .scroll-top-btn { right: 14px; bottom: 84px; }
     }
     @media (max-width: 500px) {
+      .shelf-header { flex-wrap: wrap; row-gap: 12px; }
+      .shelf-title { min-width: 0; flex: 1 1 100%; overflow-wrap: anywhere; }
+      .shelf-header-actions { width: 100%; flex-wrap: wrap; }
+      .shelf-header-actions .shelf-count { margin-left: auto; }
       .header-actions #racks-btn { display: none; }
       .header-actions button { padding-inline: 7px; }
       .hero-meta { gap: 14px; }
@@ -2467,11 +2471,14 @@
       return parts.join(' AND ');
     }
 
-    var SHELF_SNAPSHOT_TTL = 7 * 24 * 60 * 60 * 1000;
     var SHELF_SNAPSHOT_PREFIX = 'mr:shelf-snapshot:v2:';
 
+    function shelfQueryKey(shelf, extraQuery) {
+      return String(shelf.id) + '|' + String(extraQuery || '') + (shelf.newspaperDateMode === 'month-day' ? '|' + currentNewspaperMonthDay() : '');
+    }
+
     function shelfSnapshotKey(shelf, extraQuery) {
-      var raw = String(shelf.id) + '|' + String(extraQuery || '');
+      var raw = shelfQueryKey(shelf, extraQuery);
       var hash = 2166136261;
       for (var i = 0; i < raw.length; i += 1) {
         hash ^= raw.charCodeAt(i);
@@ -2481,7 +2488,7 @@
     }
 
     function shelfSnapshotDoc(doc) {
-      var keep = ['source', 'identifier', 'id', 'iaId', 'title', 'creator', 'date', 'year', 'subject', 'format', 'cover', 'coverUrl', 'fullImage', 'thumbnail', 'image_url', 'thumbnail_url', 'readerUrl', 'locUrl', 'iiifManifest', 'pages', 'imagecount', 'access', 'accessType', 'setup', 'series', 'issueLabel', 'issueNumber', 'volume', 'issueDate'];
+      var keep = ['source', 'identifier', 'id', 'iaId', 'title', 'creator', 'date', 'year', 'subject', 'collection', 'format', 'cover', 'coverUrl', 'fullImage', 'thumbnail', 'image_url', 'thumbnail_url', 'readerUrl', 'locUrl', 'iiifManifest', 'pages', 'imagecount', 'access', 'accessType', 'readable', 'readerKind', 'viewerBase', 'openLibraryUrl', 'openLibraryKey', 'openLibraryCover', 'coverQuality', 'coverScore', 'setup', 'series', 'issue', 'issueLabel', 'issueNumber', 'volume', 'issueDate'];
       var out = {};
       keep.forEach(function(key) { if (doc && doc[key] != null) out[key] = doc[key]; });
       return out;
@@ -2506,14 +2513,20 @@
         var raw = localStorage.getItem(shelfSnapshotKey(shelf, extraQuery));
         if (!raw) return false;
         var snapshot = JSON.parse(raw);
-        if (!snapshot || !Array.isArray(snapshot.docs) || !snapshot.docs.length || Date.now() - Number(snapshot.savedAt || 0) > SHELF_SNAPSHOT_TTL) return false;
-        state.docs = snapshot.docs;
+        if (!snapshot || !Array.isArray(snapshot.docs) || !snapshot.docs.length) return false;
+        var docs = usableShelfDocs(shelf, snapshot.docs);
+        if (!docs.length) return false;
+        state.docs = docs;
+        state.seenKeys = Object.create(null);
+        docs.forEach(function(doc) { state.seenKeys[dedupeKey(doc)] = true; });
         state.total = Number(snapshot.total) || state.docs.length;
         state.extraQuery = extraQuery || '';
-        state.queryKey = shelf.id + '|' + (extraQuery || '');
+        state.queryKey = shelfQueryKey(shelf, extraQuery);
         state._hydrated = true;
         track.innerHTML = '';
         state.docs.forEach(function(doc) { track.appendChild(createCoverCard(doc, state.docs, false)); });
+        var countEl = document.getElementById('count-' + shelf.id);
+        if (countEl) countEl.textContent = state.total.toLocaleString() + ' available';
         return true;
       } catch (e) { return false; }
     }
@@ -2757,6 +2770,10 @@
           '<div class="shelf-loading"><div class="spinner"></div>Loading...</div>' +
         '</div>' +
         '<div class="shelf-base"></div>';
+      div.querySelector('.shelf-see-all').addEventListener('click', function(e) {
+        e.stopPropagation();
+        openIssuesBrowser(shelf);
+      });
       div.querySelector('.shelf-refresh').addEventListener('click', function(e) {
         e.stopPropagation();
         var s = SHELVES.find(function(x) { return x.id === shelf.id; });
@@ -2771,14 +2788,14 @@
           // A manual refresh is an explicit cache bypass. Normal shelf loads
           // remain cache-first, while this path proves the provider is being
           // asked for a fresh page instead of replaying the same edge result.
-          iaCache = {};
-          Promise.resolve(loadShelf(s, buildExtraQuery(), true, true)).then(function() {
-            var state = shelfState[s.id] || {};
-            var failed = !!state.error;
+          Promise.resolve(loadShelf(s, buildExtraQuery(), true, true)).catch(function() {
+            return { ok: false };
+          }).then(function(outcome) {
+            var failed = !outcome || !outcome.ok;
             button.classList.remove('is-refreshing');
-            button.textContent = failed ? '!' : '✓';
+            button.textContent = failed ? '!' : outcome.stale ? '↻' : '✓';
             button.setAttribute('aria-label', failed ? 'Refresh failed for ' + s.title : 'Shelf refreshed: ' + s.title);
-            showToast((failed ? 'Refresh failed · ' : 'Updated · ') + s.title);
+            showToast((failed ? 'No update · ' : outcome.stale ? 'Showing saved issues · ' : 'Updated · ') + s.title);
             window.setTimeout(function() {
               button.disabled = false;
               button.textContent = '↻';
@@ -2903,10 +2920,6 @@
       return values.filter(function(url) {
         return /\.(?:jpe?g|png|gif|webp|avif|jp2|jpx|tiff?)(?:[?#]|$)/i.test(url) || /(?:iiif|image|thumbnail|preview|cover|object)/i.test(url);
       });
-      div.querySelector('.shelf-see-all').addEventListener('click', function(e) {
-        e.stopPropagation();
-        openIssuesBrowser(shelf);
-      });
     }
 
     function coverCandidates(doc) {
@@ -2980,10 +2993,13 @@
       var series = String(publication || rawTitle).trim();
       var issue = String(doc && (doc.issue || doc.number || '') || '').trim();
       var volume = String(doc && (doc.volume || doc.vol || '') || '').trim();
-      var explicit = rawTitle.match(/^(.*?)[\s,]*(?:#|no\.?|number|issue|vol\.?|volume)\s*([a-z0-9][a-z0-9.-]*)\s*$/i);
+      var explicit = rawTitle.match(/^(.*?)\s*(#|\b(?:no\.?|number|issue|vol\.?|volume))\s*(\d+[a-z0-9.-]*)\s*$/i);
       if (explicit) {
         if (!publication) series = explicit[1].trim();
-        if (!issue && !volume) issue = explicit[2];
+        if (!issue && !volume) {
+          if (/^vol/i.test(explicit[2])) volume = explicit[3];
+          else issue = explicit[3];
+        }
       } else if (!publication && !issue && !volume && (String(doc && doc.source || '').toLowerCase() === 'comicbookplus' || formatKey(doc && doc.format) === 'comic' || /(?:comic|comics|manga|magazine|annual|weekly|monthly|series)/i.test(rawTitle))) {
         // Comic Book Plus issue titles often omit an explicit "No." or
         // "Issue" marker (for example, "Lot-o'-Fun 867"). Treat the
@@ -3092,6 +3108,8 @@
       card.className = 'cover-card';
 
       const id = itemKey(doc);
+      card.dataset.itemId = id;
+      card.dataset.issueKey = dedupeKey(doc);
       const covers = coverCandidates(doc);
       const coverUrl = covers[0] || null;
       const title = doc.title || 'Untitled';
@@ -4148,9 +4166,13 @@
           iaId: iaId,
           title: item.title || 'Untitled issue',
           creator: item.creator || item.sourceName || '',
-          date: item.year || '',
-          issueDate: item.year || '',
-          subject: item.genre ? [item.genre] : [],
+          date: metadata.date || item.year || '',
+          issueDate: metadata.date || item.year || '',
+          series: item.series || metadata.series || '',
+          issue: item.issue || metadata.issue || '',
+          volume: item.volume || metadata.volume || '',
+          collection: metadata.collection || [],
+          subject: metadata.subject || (item.genre ? [item.genre] : []),
           format: formatKey(item.genre || shelf.format) || shelfFormat(shelf),
           cover: source === 'comicbookplus' ? comicBookPlusMediaUrl(item.cover) : (item.cover || null),
           fullImage: source === 'comicbookplus' ? comicBookPlusMediaUrl(item.cover) : (item.cover || null),
@@ -4591,262 +4613,173 @@
       return card;
     }
 
+    function usableShelfDocs(shelf, docs) {
+      var adult = isAdultShelfId(shelf.id);
+      return dedupeDocs((docs || []).map(function(doc) { return normalizeIssue(doc, shelf); }))
+        .filter(function(doc) {
+          if (!canReadDocument(doc)) return false;
+          if (shelf.id !== 'manga' && !adult && isMangaDoc(doc)) return false;
+          var sexual = isSexualContent(doc.title || '', doc.subject);
+          if (!adult && sexual) return false;
+          if (adult && (isKidsTitle(doc.title || '') || isAdultMagazineFalsePositive(doc.title || '') || !sexual)) return false;
+          if (shelf.id === 'adult-mags' && !isAdultMagazineDoc(doc)) return false;
+          return isShelfDocumentRelevant(shelf, doc);
+        }).filter(function(doc) {
+          return filterNewspaperDocs(shelf, [doc]).length > 0;
+        });
+    }
+
     async function loadShelf(shelf, extraQuery, reset, forceRefresh) {
       const state = shelfState[shelf.id];
-      if (!state) return;
+      if (!state) return { ok: false, reason: 'missing-shelf' };
       if (state.loading) {
-        if (!reset) return;
+        if (!reset) return { ok: false, reason: 'busy' };
         if (state.controller) state.controller.abort();
       }
-      if (!reset && !state.hasMore) return;
-
+      if (!reset && !state.hasMore) return { ok: true, reason: 'complete' };
       const track = document.getElementById('track-' + shelf.id);
       const countEl = document.getElementById('count-' + shelf.id);
-      if (!track || !countEl) return;
+      if (!track || !countEl) return { ok: false, reason: 'missing-track' };
 
-      var requestToken = ++state.requestToken;
-      var controller = new AbortController();
+      const nextQuery = (extraQuery == null ? buildExtraQuery() : extraQuery) || '';
+      const queryKey = shelfQueryKey(shelf, nextQuery);
+      const preserveCachedRack = Boolean(state.docs.length && state.queryKey === queryKey);
+      const previous = {};
+      ['page', 'sort', 'total', 'hasMore', 'mode', 'scrapeCursor', 'useScrape'].forEach(function(key) { previous[key] = state[key]; });
+      const requestToken = ++state.requestToken;
+      const controller = new AbortController();
       state.controller = controller;
+      state.loading = true;
       state.status = reset ? 'refreshing' : 'loading';
+      state.error = '';
       state.emptyReason = '';
       state.emptyDetail = '';
-      var nextQuery = (extraQuery == null ? buildExtraQuery() : extraQuery) || '';
-      var queryKey = shelf.id + '|' + nextQuery;
-      // Adult Mags has had a deliberately tightened title gate. Do not keep
-      // stale pre-filter cards visible while that shelf refreshes; otherwise
-      // old legal/person records can survive a successful filter update.
-      var preserveCachedRack = Boolean(reset && shelf.id !== 'adult-mags' && state.docs.length && state.queryKey === queryKey);
 
       if (reset) {
-        // Variety: different sort + start a few pages in so the front of the
-        // shelf isn't always the same mega-popular titles
-      state.sort = (shelf.source === 'loc' || shelf.source === 'xkcd' || shelf.source === 'openlibrary' || shelf.source === 'europeana' || shelf.source === 'comicbookplus' || shelf.source === 'wikidata' || shelf.source === 'gcd' || shelf.source === 'dpla' || shelf.source === 'olsubjects' || shelf.source === 'gbooks' || shelf.source === 'locsearch' || shelf.source === 'gutendex' || shelf.source === 'met') ? null : pickIaSort();
-        // Connected feeds and their outage snapshots are page-backed. Start
-        // them at page 1 so a sparse snapshot is never mistaken for an empty
-        // shelf; IA-only racks can still open at a varied page.
-        state.page = shelf.newspaperDateMode === 'month-day' || connectedSource(shelf) ? 0 : Math.floor(Math.random() * 3); // date shelves must start at their targeted day
+        state.sort = connectedSource(shelf) || shelf.source ? null : (forceRefresh && previous.sort || pickIaSort());
+        state.page = 0;
         state.extraQuery = nextQuery;
         state.queryKey = queryKey;
-        state.total = 0;
-        state.hasMore = true;
-        state.emptySkips = 0;
         state.scrapeCursor = null;
         state.useScrape = false;
         state.mode = 'search';
+        state.hasMore = true;
         if (!preserveCachedRack) {
-          state.seenKeys = {};
+          state.seenKeys = Object.create(null);
           state.docs = [];
+          state.total = 0;
           track.innerHTML = '<div class="shelf-loading"><div class="spinner"></div>Loading...</div>';
-        } else {
-          track.querySelectorAll('.shelf-loading').forEach(function(el) { el.remove(); });
-          var cachedStatus = document.createElement('div');
-          cachedStatus.className = 'shelf-loading shelf-refreshing';
-          cachedStatus.textContent = 'Refreshing · showing saved issues';
-          track.prepend(cachedStatus);
         }
       }
-
-      state.loading = true;
-      function finishEarly(status) {
-        if (requestToken !== state.requestToken) return;
-        state.loading = false;
-        state.status = status || 'ready';
-        state.controller = null;
-        var notice = track.querySelector('.shelf-refreshing');
-        if (notice) notice.remove();
+      track.querySelectorAll('.shelf-loading').forEach(function(el) { el.remove(); });
+      const notice = document.createElement('div');
+      // Cached background work is silent. Only an explicit refresh or an empty
+      // shelf needs a visible loading state.
+      if (!preserveCachedRack || forceRefresh) {
+        notice.className = 'shelf-loading shelf-refreshing';
+        notice.textContent = preserveCachedRack ? 'Refreshing · showing saved issues' : 'Loading...';
+        track.appendChild(notice);
       }
-      const nextPage = state.page + 1;
-
       const oldMore = track.querySelector('[data-loadmore]');
       if (oldMore) oldMore.remove();
 
-      let tailSpinner = null;
-      if (!reset) {
-        tailSpinner = document.createElement('div');
-        tailSpinner.className = 'cover-card';
-        tailSpinner.innerHTML = '<div class="shelf-loading" style="min-width:70px;"><div class="spinner"></div></div>';
-        track.appendChild(tailSpinner);
+      function restorePrevious() {
+        if (preserveCachedRack) {
+          Object.keys(previous).forEach(function(key) { state[key] = previous[key]; });
+          countEl.textContent = state.total ? state.total.toLocaleString() + ' available' : '';
+        }
+      }
+      function showEmpty(message, detail) {
+        if (state.docs.length) return;
+        track.innerHTML = '<div class="shelf-empty shelf-error"><strong>' + escapeHtml(message) + '</strong><span>' + escapeHtml(detail) + '</span><button type="button" class="shelf-retry">Retry shelf</button></div>';
+        track.querySelector('.shelf-retry').addEventListener('click', function(event) {
+          event.stopPropagation();
+          loadShelf(shelf, state.extraQuery, true, true);
+        });
+        setShelfEmpty(shelf.id, false);
       }
 
       try {
-        const result = await fetchShelfPage(shelf, nextPage, state.extraQuery, state.sort, controller.signal, forceRefresh);
-        if (requestToken !== state.requestToken || controller.signal.aborted) return;
-        state.error = '';
-        state.partial = Boolean(result && result.partial);
-        let docs = (result.docs || []).map(function(doc) { return normalizeIssue(doc, shelf); });
-        docs = dedupeDocs(docs);
-        docs = filterNewspaperDocs(shelf, docs);
-        docs = docs.filter(canReadDocument);
-        var mangaRack = shelf.id === 'manga' || isAdultShelfId(shelf.id);
-        if (!mangaRack) docs = docs.filter(function(doc) { return !isMangaDoc(doc); });
-        docs = docs.filter(function(doc) {
-          var key = dedupeKey(doc);
-          if (state.seenKeys[key]) return false;
-          state.seenKeys[key] = true;
-          return true;
-        });
-        const numFound = result.numFound || 0;
-
-        if (tailSpinner) tailSpinner.remove();
-        const loadingEl = track.querySelector('.shelf-loading');
-        if (loadingEl) loadingEl.remove();
-
-        state.page = nextPage;
-        state.total = numFound;
-        if (result.mode === 'scrape') {
-          state.mode = 'scrape';
-          state.useScrape = true;
-          state.scrapeCursor = result.cursor || null;
-          state.hasMore = !!result.cursor;
-          countEl.textContent = numFound
-            ? (numFound.toLocaleString() + ' available · deep browse')
-            : 'deep browse';
-        } else {
-          state.mode = 'search';
-          countEl.textContent = numFound ? (numFound.toLocaleString() + ' available') : '';
-          const loaded = state.page * ROWS_PER_PAGE;
-          const sourcePageHadRows = Array.isArray(result.docs) && result.docs.length > 0;
-          state.hasMore = loaded < numFound && (docs.length > 0 || sourcePageHadRows);
-          // Switch to scrape for subsequent loads on huge shelves
-          if (numFound > 8000 && loaded >= 90) {
-            state.useScrape = true;
-            state.mode = 'scrape';
-            state.scrapeCursor = null;
-            state.hasMore = true;
-          }
-        }
-
-        if (docs.length === 0) {
-          // Some public catalogs return metadata rows without a renderable
-          // image. Skip a few such pages so a shelf can find actual material
-          // instead of presenting a misleading empty first page.
-          if (Array.isArray(result.docs) && result.docs.length && state.hasMore && (state.emptySkips || 0) < 6) {
-            state.emptySkips = (state.emptySkips || 0) + 1;
-            finishEarly('loading');
-            loadShelf(shelf, state.extraQuery, false);
-            return;
-          }
-          if (reset && nextPage > 1 && state.mode !== 'scrape') {
-            state.page = 0;
-            finishEarly('loading');
-            loadShelf(shelf, state.extraQuery, false);
-            return;
-          }
-          state.hasMore = false;
-          state.emptyReason = result && result.degraded
-            ? 'provider-degraded'
-            : (Array.isArray(result.docs) && result.docs.length ? 'filtered-empty' : (numFound ? 'no-readable-records' : 'no-results'));
-          state.emptyDetail = result && result.degraded
-            ? 'The provider is degraded; no usable issues were returned.'
-            : (Array.isArray(result.docs) && result.docs.length
-              ? 'Records were returned, but the readability and relevance filters rejected them.'
-              : (numFound ? 'The provider reports records, but none are readable in the rack.' : 'The provider returned no records for this shelf.'));
-          if ((reset && !preserveCachedRack) || track.querySelectorAll('.cover-card').length === 0) {
-            track.innerHTML = '<div class="shelf-empty shelf-error"><strong>' + escapeHtml(state.emptyReason === 'provider-degraded' ? 'Source degraded' : 'No usable issues') + '</strong><span>' + escapeHtml(state.emptyDetail) + '</span><button type="button" class="shelf-retry">Retry shelf</button></div>';
-            setShelfEmpty(shelf.id, true);
-            track.querySelector('.shelf-retry').addEventListener('click', function(event) {
-              event.stopPropagation();
-              loadShelf(shelf, state.extraQuery || buildExtraQuery(), true);
-            });
-          }
-          finishEarly('empty');
-          return;
-        }
-
-        const isAdultShelf = isAdultShelfId(shelf.id);
+        let result;
         let kept = [];
-        docs.forEach(function(doc) {
-          const title = doc.title || '';
-          const subjects = doc.subject;
-          const sexual = isSexualContent(title, subjects);
-
-          if (!isAdultShelf && sexual) return;
-          if (isAdultShelf && isKidsTitle(title)) return;
-          if (isAdultShelf && isAdultMagazineFalsePositive(title)) return;
-          if (shelf.id === 'adult-mags' && !isAdultMagazineDoc(doc)) return;
-          if (isAdultShelf && !sexual) return;
-          if (!isShelfDocumentRelevant(shelf, doc)) return;
-          kept.push(doc);
-        });
+        let hasMore = false;
+        let page = state.page;
+        // Bound sparse-page scanning and await the complete operation. The old
+        // recursive calls returned early, leaving refresh feedback and loading
+        // state disconnected from the request actually filling the shelf.
+        for (let attempt = 0; attempt < 7; attempt++) {
+          page++;
+          result = await fetchShelfPage(shelf, page, nextQuery, state.sort, controller.signal, forceRefresh);
+          if (requestToken !== state.requestToken || controller.signal.aborted) return { ok: false, reason: 'cancelled' };
+          kept = usableShelfDocs(shelf, result.docs);
+          if (!reset) kept = kept.filter(function(doc) { return !state.seenKeys[dedupeKey(doc)]; });
+          const total = Number(result.numFound) || 0;
+          hasMore = result.mode === 'scrape' ? !!result.cursor : page * ROWS_PER_PAGE < total && !!result.docs?.length;
+          if (kept.length || !hasMore) break;
+          if (result.mode === 'scrape') {
+            state.mode = 'scrape';
+            state.useScrape = true;
+            state.scrapeCursor = result.cursor;
+          }
+        }
+        if (!kept.length) {
+          restorePrevious();
+          state.emptyReason = result && (result.stale || result.degraded || result.partial) ? 'provider-degraded' : 'filtered-empty';
+          state.emptyDetail = 'No new readable issues were returned. Saved issues are still available.';
+          if (!preserveCachedRack) state.hasMore = hasMore;
+          state.status = state.docs.length ? 'ready' : 'empty';
+          showEmpty('No usable issues', state.emptyDetail);
+          return { ok: false, reason: state.emptyReason, preserved: preserveCachedRack };
+        }
 
         kept = rankIssueDocs(kept, shelf);
         kept.forEach(function(doc) {
-          var crossKey = dedupeKey(doc);
-          var priorShelf = crossShelfIndex[crossKey];
+          var key = dedupeKey(doc);
+          var priorShelf = crossShelfIndex[key];
           if (priorShelf && priorShelf !== shelf.id) doc.crossShelf = (SHELVES.find(function(entry) { return entry.id === priorShelf; }) || {}).title || priorShelf;
-          else if (!priorShelf) crossShelfIndex[crossKey] = shelf.id;
+          else if (!priorShelf) crossShelfIndex[key] = shelf.id;
         });
-        Array.prototype.push.apply(state.docs, kept);
-        saveShelfSnapshot(shelf, state.extraQuery, state);
-
-        let added = 0;
+        // Commit only a useful result. A reset replaces the visible page as one
+        // transaction; failures cannot erase it or append the same issues again.
+        if (reset) state.docs = kept;
+        else Array.prototype.push.apply(state.docs, kept);
+        state.seenKeys = Object.create(null);
+        state.docs.forEach(function(doc) { state.seenKeys[dedupeKey(doc)] = true; });
+        state.page = page;
+        state.total = Number(result.numFound) || state.docs.length;
+        state.hasMore = hasMore;
+        state.partial = !!(result.partial || result.stale || result.degraded);
+        state.mode = result.mode || 'search';
+        state.useScrape = state.mode === 'scrape';
+        state.scrapeCursor = result.cursor || null;
+        state.status = 'ready';
+        state._hydrated = false;
+        state.emptySkips = 0;
+        if (reset) track.innerHTML = '';
         kept.forEach(function(doc, index) {
-          var eagerCover = state.page === 1 && ['manga', 'comics', 'newspapers', 'comicbookplus'].indexOf(shelf.id) !== -1 && index < 6;
-          track.appendChild(createCoverCard(doc, state.docs, eagerCover));
-          added++;
+          var eager = page === 1 && index < 6;
+          track.appendChild(createCoverCard(doc, state.docs, eager));
         });
-
-        if (added === 0 && state.hasMore) {
-          state.emptySkips = (state.emptySkips || 0) + 1;
-          if (state.emptySkips <= 6) {
-            finishEarly('loading');
-            loadShelf(shelf, state.extraQuery, false);
-            return;
-          }
-        } else {
-          state.emptySkips = 0;
+        countEl.textContent = state.total.toLocaleString() + ' available';
+        saveShelfSnapshot(shelf, nextQuery, state);
+        setShelfEmpty(shelf.id, false);
+        return { ok: true, count: kept.length, stale: state.partial };
+      } catch (error) {
+        if (requestToken !== state.requestToken || controller.signal.aborted || error?.name === 'AbortError') return { ok: false, reason: 'cancelled' };
+        restorePrevious();
+        state.error = String(error && error.message || error || 'Source request failed');
+        state.status = 'error';
+        state.hasMore = preserveCachedRack ? previous.hasMore : true;
+        showEmpty('Source temporarily unavailable', 'Retry this shelf. Other shelves are still available.');
+        return { ok: false, reason: 'error', preserved: preserveCachedRack };
+      } finally {
+        if (requestToken === state.requestToken) {
+          state.loading = false;
+          state.controller = null;
+          notice.remove();
+          track.querySelectorAll('.shelf-loading').forEach(function(el) { el.remove(); });
+          if (state.docs.length && state.hasMore && !track.querySelector('[data-loadmore]')) track.appendChild(createLoadMoreCard(shelf.id));
         }
-
-        if (added === 0 && !state.hasMore && track.querySelectorAll('.cover-card').length === 0) {
-          state.emptyReason = result && result.degraded ? 'provider-degraded' : 'filtered-empty';
-          state.emptyDetail = result && result.degraded
-            ? 'The provider is degraded; no usable issues were returned.'
-            : 'Records were returned, but the readability and relevance filters rejected them.';
-          track.innerHTML = '<div class="shelf-empty shelf-error"><strong>' + escapeHtml(state.emptyReason === 'provider-degraded' ? 'Source degraded' : 'No usable issues') + '</strong><span>' + escapeHtml(state.emptyDetail) + '</span><button type="button" class="shelf-retry">Retry shelf</button></div>';
-          setShelfEmpty(shelf.id, true);
-          track.querySelector('.shelf-retry').addEventListener('click', function(event) {
-            event.stopPropagation();
-            loadShelf(shelf, state.extraQuery || buildExtraQuery(), true);
-          });
-          finishEarly('empty');
-          return;
-        }
-
-        if (track.querySelectorAll('.cover-card').length > 0) {
-          setShelfEmpty(shelf.id, false);
-        }
-
-        if (state.hasMore) {
-          track.appendChild(createLoadMoreCard(shelf.id));
-        }
-      } catch (err) {
-        if (requestToken !== state.requestToken || (err && err.name === 'AbortError')) return;
-        state.error = String(err && err.message || err || 'Source request failed');
-        if (tailSpinner) tailSpinner.remove();
-        var errText = String(err && err.message || err || '');
-        var msg = (errText.indexOf('429') !== -1)
-          ? 'Rate limited · will ease up · pull again'
-          : (errText.indexOf('temporarily unavailable') !== -1 || errText.indexOf('Failed to fetch') !== -1 || errText.indexOf('timed out') !== -1)
-            ? 'Source temporarily unavailable · retry'
-          : 'Failed to load · check connection';
-        state.hasMore = true;
-        if ((reset && !preserveCachedRack) || track.querySelectorAll('.cover-card').length === 0) {
-          track.innerHTML = '<div class="shelf-empty shelf-error">' + escapeHtml(msg) + '<button type="button" class="shelf-retry">Retry</button></div>';
-          setShelfEmpty(shelf.id, false);
-          track.querySelector('.shelf-retry').addEventListener('click', function(event) {
-            event.stopPropagation();
-            loadShelf(shelf, state.extraQuery || buildExtraQuery(), reset);
-          });
-        }
-        console.error(err);
-      }
-
-      if (requestToken === state.requestToken) {
-        state.loading = false;
-        state.status = state.error ? 'error' : 'ready';
-        state.controller = null;
-        var refreshNotice = track.querySelector('.shelf-refreshing');
-        if (refreshNotice) refreshNotice.remove();
       }
     }
 
@@ -4971,6 +4904,15 @@
     function loadAllShelves() {
       const extra = buildExtraQuery();
       crossShelfIndex = Object.create(null);
+      // Invalidate every old filter request immediately, including lower
+      // shelves that the new background queue has not reached yet.
+      backgroundShelfToken++;
+      Object.values(shelfState).forEach(function(state) {
+        state.requestToken++;
+        if (state.controller) state.controller.abort();
+        state.controller = null;
+        state.loading = false;
+      });
       var order = shelfPriorityList();
       // Also include hidden ones last so they exist if un-hidden mid-session
       SHELVES.forEach(function(s) {
@@ -5704,6 +5646,10 @@
       }, delay || 10000);
     }
 
+    function pageReaderResponsiveCss() {
+      return '@media(max-width:500px){.toolbar{flex-wrap:wrap;gap:4px;padding:8px 6px;}.toolbar .title{flex:1 1 100%;}.toolbar button{flex:0 0 auto;min-height:34px;padding:6px 8px;}#page-slider{flex:1;min-width:30px;width:70px;max-width:110px;}.viewport{padding:8px;min-height:0;}#page-image{max-height:calc(100vh - 110px);}}';
+    }
+
     function buildIiifReaderHtml(manifestUrl, title, startPage) {
       var manifestJson = JSON.stringify(String(manifestUrl || ''));
       var titleJson = JSON.stringify(String(title || 'Reader'));
@@ -5768,7 +5714,7 @@
         '.viewport{flex:1;overflow:auto;display:flex;align-items:center;justify-content:center;padding:18px;}' +
         '#page-image{display:block;max-width:100%;max-height:calc(100vh - 76px);height:auto;object-fit:contain;transform-origin:center center;transition:transform .16s ease;}' +
         '#page-message{display:none;max-width:420px;color:#bbb;text-align:center;line-height:1.5;padding:24px;}#page-message.show{display:block;}' +
-        '</style></head><body><div class="toolbar"><div class="title" id="page-title">Reader</div><button id="page-prev" type="button" title="Previous page">‹</button><span id="page-status">—</span><input id="page-slider" type="range" min="1" max="1" value="1" step="1" aria-label="Jump to page" title="Jump to page"><button id="page-next" type="button" title="Next page">›</button><button id="page-zoom-out" type="button" title="Zoom out">−</button><button id="page-zoom-in" type="button" title="Zoom in">+</button><button id="page-fit" type="button" title="Fit page">Fit</button></div><div class="viewport"><img id="page-image" alt=""><div id="page-message"></div></div><script>' + script + '<' + '/script></body></html>';
+        pageReaderResponsiveCss() + '</style></head><body><div class="toolbar"><div class="title" id="page-title">Reader</div><button id="page-prev" type="button" title="Previous page">‹</button><span id="page-status">—</span><input id="page-slider" type="range" min="1" max="1" value="1" step="1" aria-label="Jump to page" title="Jump to page"><button id="page-next" type="button" title="Next page">›</button><button id="page-zoom-out" type="button" title="Zoom out">−</button><button id="page-zoom-in" type="button" title="Zoom in">+</button><button id="page-fit" type="button" title="Fit page">Fit</button></div><div class="viewport"><img id="page-image" alt=""><div id="page-message"></div></div><script>' + script + '<' + '/script></body></html>';
     }
 
     function buildComicBookPlusReaderHtml(viewerBase, title, pageCount, startPage) {
@@ -5811,7 +5757,7 @@
       return '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>' +
         'html,body{margin:0;background:#101114;color:#f5f2ea;min-height:100%;font-family:system-ui,sans-serif;}body{min-height:100vh;display:flex;flex-direction:column;overflow:hidden;}.toolbar{display:flex;align-items:center;gap:8px;padding:10px 12px;background:#1b1d22;border-bottom:1px solid #343740;}.title{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px;color:#d3d0c7;}button{border:1px solid #484c58;background:#272a32;color:#fff;border-radius:5px;padding:6px 10px;cursor:pointer;font-weight:600;}button:disabled{opacity:.35;cursor:default;}#page-status{font-size:12px;color:#aaa;min-width:48px;text-align:center;}.viewport{flex:1;overflow:auto;display:flex;align-items:center;justify-content:center;padding:18px;}#page-image{display:block;max-width:100%;max-height:calc(100vh - 76px);height:auto;object-fit:contain;transform-origin:center center;transition:transform .16s ease;}#page-message{display:none;max-width:420px;color:#bbb;text-align:center;line-height:1.5;padding:24px;}#page-message.show{display:block;}' +
         '#page-slider{width:110px;accent-color:#ffd166;cursor:pointer;}' +
-        '</style></head><body><div class="toolbar"><div class="title" id="page-title">Reader</div><button id="page-prev" type="button" title="Previous page">‹</button><span id="page-status">—</span><input id="page-slider" type="range" min="1" max="1" value="1" step="1" aria-label="Jump to page" title="Jump to page"><button id="page-next" type="button" title="Next page">›</button><button id="page-zoom-out" type="button" title="Zoom out">−</button><button id="page-zoom-in" type="button" title="Zoom in">+</button><button id="page-fit" type="button" title="Fit page">Fit</button></div><div class="viewport"><img id="page-image" alt=""><div id="page-message"></div></div><script>' + script + '<' + '/script></body></html>';
+        pageReaderResponsiveCss() + '</style></head><body><div class="toolbar"><div class="title" id="page-title">Reader</div><button id="page-prev" type="button" title="Previous page">‹</button><span id="page-status">—</span><input id="page-slider" type="range" min="1" max="1" value="1" step="1" aria-label="Jump to page" title="Jump to page"><button id="page-next" type="button" title="Next page">›</button><button id="page-zoom-out" type="button" title="Zoom out">−</button><button id="page-zoom-in" type="button" title="Zoom in">+</button><button id="page-fit" type="button" title="Fit page">Fit</button></div><div class="viewport"><img id="page-image" alt=""><div id="page-message"></div></div><script>' + script + '<' + '/script></body></html>';
     }
 
     function locResourceUrl(value) {
@@ -5842,7 +5788,7 @@
         'document.getElementById("page-zoom-out").addEventListener("click", function() { zoom = Math.max(0.6, zoom - 0.2); render(); }); document.getElementById("page-zoom-in").addEventListener("click", function() { zoom = Math.min(3, zoom + 0.2); render(); }); document.getElementById("page-fit").addEventListener("click", function() { zoom = 1; render(); }); if (slider) slider.addEventListener("input", function() { var nextIndex = Math.max(1, Math.min(pageCount, Number(this.value))); if (nextIndex !== index) { if (pages[nextIndex]) { index = nextIndex; zoom = 1; render(); } else loadPage(nextIndex); } }); document.addEventListener("keydown", function(event) { if (event.key === "ArrowLeft") previous.click(); if (event.key === "ArrowRight") next.click(); }); var touchX = 0; var touchY = 0; if (viewport) { viewport.addEventListener("touchstart", function(event) { var touch = event.changedTouches[0]; touchX = touch.clientX; touchY = touch.clientY; }, {passive:true}); viewport.addEventListener("touchend", function(event) { var touch = event.changedTouches[0]; var dx = touch.clientX - touchX; var dy = touch.clientY - touchY; if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.2) { if (dx < 0) next.click(); else previous.click(); } }, {passive:true}); }',
         'pages[1] = firstImage; render(); fetch(resourceUrl + "?fo=json").then(function(response) { if (!response.ok) throw new Error("record"); return response.json(); }).then(function(data) { pageCount = Math.max(1, countFrom(data)); if (startPage > 1) loadPage(Math.min(pageCount, startPage)); else render(); }).catch(function() {});'
       ].join('\n');
-      return '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{margin:0;background:#101114;color:#f5f2ea;min-height:100%;font-family:system-ui,sans-serif;}body{min-height:100vh;display:flex;flex-direction:column;overflow:hidden;}.toolbar{display:flex;align-items:center;gap:8px;padding:10px 12px;background:#1b1d22;border-bottom:1px solid #343740;}.title{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px;color:#d3d0c7;}button{border:1px solid #484c58;background:#272a32;color:#fff;border-radius:5px;padding:6px 10px;cursor:pointer;font-weight:600;}button:disabled{opacity:.35;cursor:default;}#page-status{font-size:12px;color:#aaa;min-width:48px;text-align:center;}.viewport{flex:1;overflow:auto;display:flex;align-items:center;justify-content:center;padding:18px;}#page-image{display:block;max-width:100%;max-height:calc(100vh - 76px);height:auto;object-fit:contain;transform-origin:center center;transition:transform .16s ease;}#page-message{display:none;max-width:420px;color:#bbb;text-align:center;line-height:1.5;padding:24px;}#page-message.show{display:block;}</style></head><body><div class="toolbar"><div class="title" id="page-title">Reader</div><button id="page-prev" type="button">‹</button><span id="page-status">—</span><button id="page-next" type="button">›</button><button id="page-zoom-out" type="button">−</button><button id="page-zoom-in" type="button">+</button><button id="page-fit" type="button">Fit</button></div><div class="viewport"><img id="page-image" alt=""><div id="page-message"></div></div><script>' + script + '<' + '/script></body></html>';
+      return '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{margin:0;background:#101114;color:#f5f2ea;min-height:100%;font-family:system-ui,sans-serif;}body{min-height:100vh;display:flex;flex-direction:column;overflow:hidden;}.toolbar{display:flex;align-items:center;gap:8px;padding:10px 12px;background:#1b1d22;border-bottom:1px solid #343740;}.title{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px;color:#d3d0c7;}button{border:1px solid #484c58;background:#272a32;color:#fff;border-radius:5px;padding:6px 10px;cursor:pointer;font-weight:600;}button:disabled{opacity:.35;cursor:default;}#page-status{font-size:12px;color:#aaa;min-width:48px;text-align:center;}.viewport{flex:1;overflow:auto;display:flex;align-items:center;justify-content:center;padding:18px;}#page-image{display:block;max-width:100%;max-height:calc(100vh - 76px);height:auto;object-fit:contain;transform-origin:center center;transition:transform .16s ease;}#page-message{display:none;max-width:420px;color:#bbb;text-align:center;line-height:1.5;padding:24px;}#page-message.show{display:block;}' + pageReaderResponsiveCss() + '</style></head><body><div class="toolbar"><div class="title" id="page-title">Reader</div><button id="page-prev" type="button">‹</button><span id="page-status">—</span><button id="page-next" type="button">›</button><button id="page-zoom-out" type="button">−</button><button id="page-zoom-in" type="button">+</button><button id="page-fit" type="button">Fit</button></div><div class="viewport"><img id="page-image" alt=""><div id="page-message"></div></div><script>' + script + '<' + '/script></body></html>';
     }
 
     function buildOpenLibraryAccessHtml(doc, title) {
@@ -6444,7 +6390,7 @@
     // PWA: register the hosted shell worker. Provider content and API
     // responses stay network-only so stale scans never masquerade as live.
     if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0) {
-      navigator.serviceWorker.register('./sw.js?v=13').catch(function() {});
+      navigator.serviceWorker.register('./sw.js?v=19').catch(function() {});
     }
   </script>
 </body>

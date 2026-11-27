@@ -5,7 +5,9 @@
   "type": "module",
   "description": "A discovery-first public periodicals reading room.",
   "scripts": {
-    "check": "node scripts/check.mjs && node scripts/check-api.mjs",
+    "check": "node scripts/check.mjs && node scripts/check-api.mjs && node scripts/test-catalog-resilience.mjs",
+    "test:browser": "node scripts/test-shelf-runtime.mjs",
+    "smoke:deployed": "node scripts/smoke-deployed.mjs",
     "audit:shelves": "node scripts/audit-live-shelves.mjs",
     "rehydrate:catalog": "node scripts/rehydrate-catalog.mjs",
     "serve:web": "node scripts/serve-web.mjs",
@@ -13,6 +15,7 @@
     "api:deploy": "wrangler deploy --config apps/api/wrangler.jsonc"
   },
   "devDependencies": {
+    "playwright": "^1.65.1",
     "wrangler": "^4.128.0"
   }
 }
