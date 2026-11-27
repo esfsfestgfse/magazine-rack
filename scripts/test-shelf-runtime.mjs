@@ -46,6 +46,7 @@ async function test(name, run) {
         { source: 'ia', identifier: 'nintendo-2', title: 'Nintendo Power #2', date: '1988-09-01', subject: ['magazines'], imagecount: 100, access: 'full' }
       ];
       window.fixtureShelf = SHELVES.find(s => s.id === 'gaming');
+      window.originalFetchShelfPage = fetchShelfPage;
       shelfState.gaming = { page: 0, extraQuery: '', queryKey: 'gaming|', total: 0, loading: false, requestToken: 0, controller: null, hasMore: true, seenKeys: {}, docs: [] };
       document.getElementById('track-gaming').innerHTML = '';
       fetchShelfPage = async () => ({ docs: fixtureDocs, numFound: 60 });
@@ -59,6 +60,70 @@ async function test(name, run) {
 }
 
 try {
+  await test('offscreen shelves do not download covers until they approach the viewport', async page => {
+    const requests = [];
+    page.on('request', request => { if (/services\/img\/nintendo-/.test(request.url())) requests.push(request.url()); });
+    await page.evaluate(async () => {
+      document.getElementById('shelf-gaming').style.marginTop = '20000px';
+      await loadShelf(fixtureShelf, '', true);
+    });
+    await page.waitForTimeout(300);
+    assert.equal(requests.length, 0, 'distant cover downloads compete with the visible shelf');
+    await page.locator('#shelf-gaming').scrollIntoViewIfNeeded();
+    await page.waitForFunction(() => [...document.querySelectorAll('#track-gaming img')].every(img => img.complete && img.naturalWidth > 80));
+    assert.equal(requests.length, 2, 'scrolling must activate both real covers');
+  });
+
+  await test('Manga uses the cached Worker without waiting for a stalled secondary feed', async page => {
+    const result = await page.evaluate(async () => {
+      let workerCalls = 0;
+      fetchConnectedShelfPage = async shelf => { workerCalls++; return { docs: [{ source: 'ia', identifier: 'demo-manga', title: 'Demo Manga #1', subject: ['manga'], imagecount: 100 }], numFound: 60 }; };
+      fetchShelfPageRaw = async () => new Promise(() => {});
+      fetchIaAdvanced = async () => new Promise(() => {});
+      const result = await Promise.race([
+        fetchMangaAggregatePage(SHELVES.find(s => s.id === 'manga'), 1, '', false),
+        new Promise(resolve => setTimeout(() => resolve(null), 300))
+      ]);
+      return { workerCalls, ids: result?.docs.map(doc => doc.identifier) || [] };
+    });
+    assert.deepEqual(result, { workerCalls: 1, ids: ['demo-manga'] });
+  });
+
+  await test('late Manga feeds enrich the rack and cannot overwrite a newer request', async page => {
+    await page.evaluate(async () => {
+      fetchShelfPage = originalFetchShelfPage;
+      window.finishMangaFeed = null;
+      fetchConnectedShelfPage = async () => ({ docs: [{ source: 'ia', identifier: 'fast-manga', title: 'Fast Manga #1', subject: ['manga'], imagecount: 100 }], numFound: 60 });
+      fetchShelfPageRaw = async shelf => shelf.source === 'openlibrary' ? new Promise(resolve => { window.finishMangaFeed = resolve; }) : { docs: [], numFound: 0 };
+      await loadShelf(SHELVES.find(s => s.id === 'manga'), '', true);
+      finishMangaFeed({ docs: [{ source: 'ia', identifier: 'late-manga', title: 'Late Manga #2', subject: ['manga'], imagecount: 100 }], numFound: 60 });
+    });
+    await page.waitForFunction(() => shelfState.manga.docs.some(doc => doc.identifier === 'late-manga'));
+    assert.equal(await page.locator('#track-manga .cover-card[data-item-id]').count(), 2);
+    await page.evaluate(async () => {
+      await loadShelf(SHELVES.find(s => s.id === 'manga'), 'old query', true);
+      const finishOld = finishMangaFeed;
+      await loadShelf(SHELVES.find(s => s.id === 'manga'), 'new query', true);
+      finishOld({ docs: [{ source: 'ia', identifier: 'obsolete-manga', title: 'Obsolete Manga', subject: ['manga'], imagecount: 100 }], numFound: 60 });
+    });
+    await page.waitForTimeout(100);
+    assert.equal(await page.evaluate(() => shelfState.manga.docs.some(doc => doc.identifier === 'obsolete-manga')), false);
+  });
+
+  await test('fresh saved shelves render without another automatic provider request', async page => {
+    const result = await page.evaluate(async () => {
+      const calls = [];
+      fetchShelfPage = async shelf => { calls.push(shelf.id); return { docs: [], numFound: 0 }; };
+      shelfPriorityList = () => [fixtureShelf];
+      localStorage.setItem(shelfSnapshotKey(fixtureShelf, ''), JSON.stringify({ savedAt: Date.now(), total: 60, docs: fixtureDocs }));
+      loadAllShelves();
+      await new Promise(resolve => setTimeout(resolve, 800));
+      backgroundShelfToken++;
+      return { calls: calls.filter(id => id === 'gaming').length, cards: document.querySelectorAll('#track-gaming .cover-card[data-item-id]').length, more: !!document.querySelector('#track-gaming [data-loadmore]') };
+    });
+    assert.deepEqual(result, { calls: 0, cards: 2, more: true });
+  });
+
   await test('restoring an older snapshot removes repeated issues', async page => {
     const count = await page.evaluate(() => {
       localStorage.setItem(shelfSnapshotKey(fixtureShelf, ''), JSON.stringify({ savedAt: Date.now(), total: 60, docs: [fixtureDocs[0], fixtureDocs[0], fixtureDocs[1]] }));

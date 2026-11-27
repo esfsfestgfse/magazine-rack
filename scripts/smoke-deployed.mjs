@@ -21,6 +21,8 @@ const page = await context.newPage();
 page.setDefaultTimeout(15_000);
 if (preview) await page.route(url => url.origin === target.origin && (url.pathname === target.pathname || url.pathname.endsWith('/index.html')), route => route.fulfill({ contentType: 'text/html', path: resolve('apps/web/index.html') }));
 const report = { ok: false, targetUrl: target.href, release, stages: [], pageErrors: [], failures: [] };
+const startupImages = [];
+page.on('request', request => { if (request.resourceType() === 'image') startupImages.push(request.url()); });
 page.on('pageerror', (error) => report.pageErrors.push(error.message));
 await context.tracing.start({ screenshots: true, snapshots: true });
 
@@ -212,6 +214,17 @@ try {
   if (!preview) await waitForRelease();
   await navigate();
   await checkShelves('cold-load');
+  assert.ok(startupImages.length <= 80, `startup downloaded ${startupImages.length} images before browsing; distant shelves must not compete with visible covers`);
+  await page.locator('#shelf-manga').scrollIntoViewIfNeeded();
+  await page.waitForFunction(() => {
+    const visible = [...document.querySelectorAll('#shelves img')].filter(img => {
+      const rect = img.getBoundingClientRect();
+      return rect.top < innerHeight && rect.bottom > 0 && rect.left < innerWidth && rect.right > 0;
+    });
+    return visible.length >= 4 && visible.every(img => img.complete && img.naturalWidth >= 80);
+  }, null, { timeout: 20_000 });
+  report.stages.push({ stage: 'visible-covers', startupImageRequests: startupImages.length, loaded: true });
+  await page.screenshot({ path: resolve(artifacts, 'desktop-covers.png') });
   const saved = await page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith('mr:shelf-snapshot:') && JSON.parse(localStorage.getItem(key))?.docs?.length));
   assert.ok(saved.length > 0, 'cold load did not persist shelf snapshots');
   // Reuse the same context: exercise actual saved issues plus background refresh.

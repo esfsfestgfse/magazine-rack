@@ -2474,6 +2474,7 @@
     }
 
     var SHELF_SNAPSHOT_PREFIX = 'mr:shelf-snapshot:v2:';
+    var SHELF_SNAPSHOT_FRESH_MS = 15 * 60 * 1000;
 
     function shelfQueryKey(shelf, extraQuery) {
       return String(shelf.id) + '|' + String(extraQuery || '') + (shelf.newspaperDateMode === 'month-day' ? '|' + currentNewspaperMonthDay() : '');
@@ -2522,11 +2523,18 @@
         state.seenKeys = Object.create(null);
         docs.forEach(function(doc) { state.seenKeys[dedupeKey(doc)] = true; });
         state.total = Number(snapshot.total) || state.docs.length;
+        state.page = 1;
+        state.hasMore = state.total > ROWS_PER_PAGE;
+        state.mode = 'search';
+        state.useScrape = false;
+        state.scrapeCursor = null;
+        state._snapshotSavedAt = Number(snapshot.savedAt) || 0;
         state.extraQuery = extraQuery || '';
         state.queryKey = shelfQueryKey(shelf, extraQuery);
         state._hydrated = true;
         track.innerHTML = '';
         state.docs.forEach(function(doc) { track.appendChild(createCoverCard(doc, state.docs, false)); });
+        if (state.hasMore) track.appendChild(createLoadMoreCard(shelf.id));
         var countEl = document.getElementById('count-' + shelf.id);
         if (countEl) countEl.textContent = state.total.toLocaleString() + ' available';
         return true;
@@ -3083,6 +3091,44 @@
       return Array.from(winners.values());
     }
 
+    var coverObserver = null;
+    var deferredCoverImages = new Set();
+    var coverCleanupScheduled = false;
+
+    function deferCoverImage(image) {
+      function activate() {
+        image.src = image.getAttribute('data-cover-src');
+        image.removeAttribute('data-cover-src');
+      }
+      if (!('IntersectionObserver' in window)) { activate(); return; }
+      if (!coverObserver) coverObserver = new IntersectionObserver(function(entries) {
+        entries.forEach(function(entry) {
+          if (!entry.isIntersecting) return;
+          var target = entry.target;
+          coverObserver.unobserve(target);
+          deferredCoverImages.delete(target);
+          // Native lazy loading can prefetch several screens and entire
+          // horizontal rows. Assign the URL only near the actual viewport.
+          target.loading = 'eager';
+          target.src = target.getAttribute('data-cover-src');
+          target.removeAttribute('data-cover-src');
+        });
+      }, { rootMargin: '240px', threshold: 0.01 });
+      deferredCoverImages.add(image);
+      coverObserver.observe(image);
+      if (!coverCleanupScheduled) {
+        coverCleanupScheduled = true;
+        queueMicrotask(function() {
+          coverCleanupScheduled = false;
+          deferredCoverImages.forEach(function(target) {
+            if (target.isConnected) return;
+            coverObserver.unobserve(target);
+            deferredCoverImages.delete(target);
+          });
+        });
+      }
+    }
+
     function bindCoverFallbacks(card) {
       var image = card.querySelector('img[data-cover-fallbacks]');
       if (!image) return;
@@ -3103,6 +3149,7 @@
         // is technically a loaded image, but not a useful cover.
         if (image.naturalWidth && image.naturalHeight && (image.naturalWidth < 80 || image.naturalHeight < 100)) tryNextCover();
       });
+      if (image.hasAttribute('data-cover-src')) deferCoverImage(image);
     }
 
     function createCoverCard(doc, contextDocs, eagerCover) {
@@ -3129,7 +3176,7 @@
       card.innerHTML =
         '<div class="cover-img-wrap">' +
           (coverUrl
-            ? '<img src="' + escapeHtml(coverUrl) + '" data-cover-fallbacks="' + escapeHtml(covers.slice(1).join('|')) + '" alt="" loading="' + (eagerCover ? 'eager' : 'lazy') + '" fetchpriority="' + (eagerCover ? 'high' : 'low') + '" decoding="async">'
+            ? '<img data-cover-src="' + escapeHtml(coverUrl) + '" data-cover-fallbacks="' + escapeHtml(covers.slice(1).join('|')) + '" alt="" loading="lazy" fetchpriority="' + (eagerCover ? 'high' : 'auto') + '" decoding="async">'
             : titleCoverMarkup(doc)) +
           (coverUrl ? '<div class="cover-placeholder" style="display:none">' + titleCoverMarkup(doc) + '</div>' : '') +
           '<button type="button" class="cover-favorite ' + (isFavorite(id) ? 'active' : '') + '" aria-label="' + (isFavorite(id) ? 'Remove favorite' : 'Add favorite') + '">' + (isFavorite(id) ? '★' : '☆') + '</button>' +
@@ -4535,7 +4582,7 @@
       });
     }
 
-    async function fetchMangaAggregatePage(shelf, page, extraQuery, forceRefresh) {
+    async function fetchMangaAggregatePage(shelf, page, extraQuery, forceRefresh, signal) {
       var feedQuery = extraQuery && extraQuery.trim() && extraQuery.indexOf('date:') === -1 ? extraQuery.trim() : '';
       var feeds = [
         { source: 'ia', shelf: { id: 'manga', title: 'Manga', query: SHELVES.find(function(item) { return item.id === 'manga'; }).query } },
@@ -4544,34 +4591,52 @@
       ];
       noteSourceHealth('multi', 'loading', 'Checking Manga feeds');
       var errors = [];
-      var responses = await Promise.all(feeds.map(async function(feed) {
+      var responses = [];
+      function aggregate() {
+        var docs = dedupeDocs(responses.reduce(function(all, response) { return all.concat(response.docs); }, [])).filter(isMangaDoc);
+        var total = responses.reduce(function(sum, response) { return sum + (Number(response.data.numFound || response.data.total) || response.docs.length); }, 0);
+        return { docs: docs, numFound: total || docs.length, mode: 'search', partial: errors.length > 0, errors: errors.slice() };
+      }
+      var requests = feeds.map(async function(feed) {
         noteSourceHealth(feed.source, 'loading', 'Checking ' + SOURCE_LABELS[feed.source]);
         try {
           var data;
           if (feed.source === 'ia') {
-            var q = feed.shelf.query;
-            if (feedQuery) q = '(' + q + ') AND (' + feedQuery + ')';
-            data = await fetchIaAdvanced(q, page, 'downloads+desc', false, forceRefresh);
+            data = await fetchConnectedShelfPage(feed.shelf, page, feedQuery, signal, forceRefresh);
           } else {
-            data = await fetchShelfPageRaw(feed.shelf, page, feedQuery, null, null, forceRefresh);
+            data = await fetchShelfPageRaw(feed.shelf, page, feedQuery, null, signal, forceRefresh);
           }
-          var docs = (data && data.docs || []).filter(function(doc) { return !doc.setup && doc.identifier !== 'gcd-info' && canReadDocument(doc); });
+          var docs = (data && data.docs || []).filter(function(doc) { return !doc.setup && doc.identifier !== 'gcd-info' && canReadDocument(doc) && isMangaDoc(doc); });
           noteSourceHealth(feed.source, docs.length ? (data.stale ? 'degraded' : 'ok') : 'degraded', docs.length ? docs.length + ' Manga records' : 'No Manga records', docs.length);
-          return { data: data || {}, docs: docs };
+          var response = { data: data || {}, docs: docs };
+          responses.push(response);
+          return response;
         } catch (error) {
           errors.push({ source: feed.source, message: String(error && error.message || error) });
           noteSourceHealth(feed.source, 'error', String(error && error.message || error));
           return { data: {}, docs: [] };
         }
-      }));
-      var docs = dedupeDocs(responses.reduce(function(all, response) { return all.concat(response.docs); }, [])).filter(isMangaDoc);
-      var total = responses.reduce(function(sum, response) { return sum + (Number(response.data.numFound || response.data.total) || response.docs.length); }, 0);
-      noteSourceHealth('multi', errors.length ? (docs.length ? 'degraded' : 'error') : 'ok', errors.length ? errors.length + ' Manga feeds need attention' : 'All Manga feeds responding', docs.length);
-      return { docs: docs, numFound: total || docs.length, mode: 'search', partial: errors.length > 0, errors: errors };
+      });
+      var complete = Promise.all(requests).then(function() {
+        var result = aggregate();
+        noteSourceHealth('multi', errors.length ? (result.docs.length ? 'degraded' : 'error') : 'ok', errors.length ? errors.length + ' Manga feeds need attention' : 'All Manga feeds responding', result.docs.length);
+        return result;
+      });
+      // Render the first usable feed immediately. Slow secondary providers
+      // still enrich this same page, without holding the initial rack open.
+      await Promise.any(requests.map(function(request) {
+        return request.then(function(response) {
+          if (!response.docs.length) throw new Error('No usable Manga in this feed');
+          return response;
+        });
+      })).catch(function() { return complete; });
+      var result = aggregate();
+      result.updates = complete;
+      return result;
     }
 
     async function fetchShelfPage(shelf, page, extraQuery, sortMode, signal, forceRefresh) {
-      if (shelf && (shelf.id === 'manga' || shelf.source === 'aggregate')) return fetchMangaAggregatePage(shelf, page, extraQuery, forceRefresh);
+      if (shelf && (shelf.id === 'manga' || shelf.source === 'aggregate')) return fetchMangaAggregatePage(shelf, page, extraQuery, forceRefresh, signal);
       var source = healthSourceFor(shelf);
       var provider = ['openlibrary', 'europeana', 'comicbookplus'].indexOf(source) !== -1;
       noteSourceHealth(source, 'loading', 'Checking ' + (SOURCE_LABELS[source] || source));
@@ -4758,13 +4823,32 @@
         state._hydrated = false;
         state.emptySkips = 0;
         if (reset) track.innerHTML = '';
+        var trackBounds = track.getBoundingClientRect();
+        var nearViewport = trackBounds.top < innerHeight + 240 && trackBounds.bottom > -240;
         kept.forEach(function(doc, index) {
-          var eager = page === 1 && index < 6;
+          var eager = nearViewport && page === 1 && index < 6;
           track.appendChild(createCoverCard(doc, state.docs, eager));
         });
         countEl.textContent = state.total.toLocaleString() + ' available';
         saveShelfSnapshot(shelf, nextQuery, state);
         setShelfEmpty(shelf.id, false);
+        if (result.updates) result.updates.then(function(update) {
+          if (requestToken !== state.requestToken || controller.signal.aborted || state.page !== page) return;
+          var additions = usableShelfDocs(shelf, update.docs).filter(function(doc) { return !state.seenKeys[dedupeKey(doc)]; });
+          if (!additions.length) return;
+          var more = track.querySelector('[data-loadmore]');
+          if (more) more.remove();
+          additions.forEach(function(doc) {
+            state.docs.push(doc);
+            state.seenKeys[dedupeKey(doc)] = true;
+            track.appendChild(createCoverCard(doc, state.docs, false));
+          });
+          state.total = Math.max(state.total, Number(update.numFound) || 0, state.docs.length);
+          state.hasMore = page * ROWS_PER_PAGE < state.total;
+          if (state.hasMore) track.appendChild(createLoadMoreCard(shelf.id));
+          countEl.textContent = state.total.toLocaleString() + ' available';
+          saveShelfSnapshot(shelf, nextQuery, state);
+        }).catch(function() { /* Keep the first successful feed. */ });
         return { ok: true, count: kept.length, stale: state.partial };
       } catch (error) {
         if (requestToken !== state.requestToken || controller.signal.aborted || error?.name === 'AbortError') return { ok: false, reason: 'cancelled' };
@@ -4929,10 +5013,18 @@
         if (el) el.setAttribute('data-shelf-id', s.id);
       });
 
-      // Rehydrate the last successful page before any live request. The live
-      // request still runs, but a slow or rate-limited provider cannot turn a
-      // previously useful shelf into a blank one.
-      order.forEach(function(s) { hydrateShelfSnapshot(s, extra); });
+      // Restore immediately. Fresh snapshots do not need 52 more requests on
+      // every visit; manual Refresh always bypasses this short freshness window.
+      // Older snapshots stay visible while the bounded queue refreshes them.
+      order.forEach(function(s) {
+        if (!hydrateShelfSnapshot(s, extra)) return;
+        var state = shelfState[s.id];
+        var age = Date.now() - state._snapshotSavedAt;
+        if (age < 0 || age >= SHELF_SNAPSHOT_FRESH_MS) return;
+        state._hydrated = false;
+        state._kicked = true;
+        attachInfiniteScroll(s.id);
+      });
 
       // Start the first visible content lanes immediately. Everything else
       // remains bounded by the background pump so the page becomes useful
@@ -4957,7 +5049,7 @@
           track.innerHTML = '<div class="shelf-loading"><div class="spinner"></div>Loading shelf…</div>';
         }
         var state = shelfState[s.id];
-        if (!state || state.loading) return;
+        if (!state || state.loading || state._kicked) return;
         state._hydrated = false;
         state._kicked = true;
         loadShelf(s, extra, true);
@@ -6392,7 +6484,7 @@
     // PWA: register the hosted shell worker. Provider content and API
     // responses stay network-only so stale scans never masquerade as live.
     if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0) {
-      navigator.serviceWorker.register('./sw.js?v=20').catch(function() {});
+      navigator.serviceWorker.register('./sw.js?v=21').catch(function() {});
     }
   </script>
 </body>
