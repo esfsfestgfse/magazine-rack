@@ -1544,44 +1544,142 @@
     @media (max-width: 520px) { .series-feature { align-items:flex-start; margin-inline:12px; padding:14px; } .series-feature p { max-width:190px; } .series-feature-cta { padding:8px 9px; font-size:8px; } }
   </style>
   <style id="desktop-reading-room">
-    /* Desktop reading room: denser browsing without changing the rack data model. */
+    /* Desktop reading room styles are scoped below; phone layouts stay intact. */
+    .desktop-sidebar, .desktop-only, .shelf-nav, .desktop-cover-meta { display: none; }
+    button.cover-title { padding: 0; border: 0; background: none; color: inherit; text-align: left; font-family: inherit; cursor: pointer; }
     @media (min-width: 1100px) {
-      body { background: radial-gradient(circle at 50% -10%, rgba(255,111,61,.08), transparent 34%), var(--bg); }
-      header { position: sticky; top: 0; z-index: 20; padding: 14px max(28px, calc((100vw - 1640px) / 2)); border-bottom-color: rgba(255,255,255,.12); background: rgba(17,13,16,.9); backdrop-filter: blur(18px); }
-      .header-row { max-width: 1640px; margin: 0 auto; }
-      .search-wrap { max-width: 1640px; margin: 14px auto 0; }
-      main { max-width: 1700px; margin: 0 auto; }
-      .rack-hero { min-height: 410px; margin: 24px 28px 18px; padding: 52px 58px; grid-template-columns: minmax(0, 1.15fr) minmax(280px, .85fr); }
-      .hero-copy h1 { max-width: 900px; font-size: clamp(68px, 6.7vw, 112px); }
-      .hero-copy p { max-width: 610px; font-size: 16px; }
-      .hero-ticket { width: 270px; height: 270px; }
-      .source-pulse, .racks-panel, .series-feature, .series-hub { margin-inline: 28px; }
-      .source-pulse { padding: 14px 18px; }
-      #decade-chips, #format-chips, #jump-chips { max-width: 1644px; margin-left: auto; margin-right: auto; padding-left: 28px; padding-right: 28px; }
-      #jump-chips { position: sticky; top: 108px; z-index: 12; padding-top: 10px; padding-bottom: 10px; border: 1px solid rgba(255,255,255,.08); border-radius: 9px; background: rgba(28,21,25,.88); box-shadow: 0 12px 28px rgba(0,0,0,.2); backdrop-filter: blur(12px); }
-      #continue-wrap { max-width: 1644px; margin: 0 auto; }
-      #continue-wrap .shelf { margin-left: 28px; margin-right: 28px; }
-      #shelves { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; padding: 0 28px 40px; align-items: start; }
-      #shelves .shelf { min-width: 0; margin: 0; }
-      #shelves > #shelf-magazine-rack,
-      #shelves > #shelf-comics,
-      #shelves > #shelf-manga,
-      #shelves > #shelf-newspapers,
-      #shelves > #shelf-adult-mags,
-      #shelves > #shelf-adult-comics,
-      #shelves > #shelf-batman,
-      #shelves > #shelf-spiderman,
-      #shelves > #shelf-superman,
-      #shelves > #shelf-xmen,
-      #shelves > #shelf-archie { grid-column: 1 / -1; }
-      #shelves > .shelf .shelf-track { min-height: 235px; }
-      .shelf-title { font-size: 28px; }
-      .bottom-nav { left: auto; right: 26px; bottom: 22px; width: auto; border: 1px solid rgba(255,255,255,.14); border-radius: 14px; box-shadow: 0 16px 38px rgba(0,0,0,.35); }
-      .bottom-nav button { min-width: 92px; }
+      html { height: auto; min-height: 100%; overflow-y: scroll; scroll-padding-top: 0; scroll-behavior: auto; }
+      body { --bg: #111315; --bg2: #171a1d; --surface: #1b1e21; --surface2: #24282c; --card: #202427; --text: #f0eee7; --muted: #a1a4a6; --faint: #858b90; --accent: #dfba7a; --accent2: #91b8a6; --accent3: #dfba7a; --border: #303438; --display: ui-sans-serif, system-ui, sans-serif; padding: 0 0 0 224px; overflow-x: clip; overflow-y: visible; background: var(--bg); }
+      .desktop-only { display: block; }
+      button, input, select { font-family: inherit; }
+      button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+      .desktop-sidebar { display: flex; flex-direction: column; position: fixed; inset: 0 auto 0 0; z-index: 50; width: 224px; height: 100dvh; padding: 28px 18px 18px; background: #191c1e; border-right: 1px solid var(--border); }
+      .room-brand { display: flex; align-items: center; gap: 12px; padding: 0 8px 28px; color: var(--text); text-decoration: none; }
+      .room-brand-mark { display: grid; place-items: center; width: 40px; height: 44px; flex-shrink: 0; border: 1px solid #706044; color: var(--accent); font: italic 27px Georgia, serif; border-radius: 4px; }
+      .room-brand strong { display: block; font-size: 17px; line-height: 1.15; letter-spacing: -.5px; }
+      .room-brand small { display: block; margin-top: 5px; color: var(--muted); font-size: 9px; letter-spacing: 1.5px; text-transform: uppercase; }
+      .room-primary { display: grid; gap: 4px; padding-bottom: 20px; border-bottom: 1px solid var(--border); }
+      .room-primary button, .room-footer button { display: flex; align-items: center; gap: 12px; width: 100%; padding: 11px 12px; border: 0; border-radius: 6px; color: var(--muted); background: transparent; font-size: 13px; text-align: left; cursor: pointer; }
+      .room-primary svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; }
+      .room-primary button.active { background: #343129; color: #e9c58e; }
+      .room-primary button:hover, .room-footer button:hover { background: #262a2c; color: var(--text); }
+      .room-shelf-heading { display: flex; align-items: center; justify-content: space-between; padding: 22px 10px 12px; font-size: 10px; letter-spacing: 1.6px; text-transform: uppercase; color: var(--muted); }
+      .room-shelf-heading span { color: #747b80; font-variant-numeric: tabular-nums; }
+      #desktop-shelf-search { width: 100%; min-width: 0; padding: 9px 10px; border: 1px solid var(--border); border-radius: 5px; color: var(--text); background: #141719; font-size: 11px; }
+      #desktop-shelf-list { flex: 1; min-height: 0; overflow-y: auto; margin: 10px -8px 10px 0; padding-right: 8px; scrollbar-width: thin; scrollbar-color: #454a4e transparent; }
+      .room-shelf-group { margin-bottom: 8px; }
+      .room-shelf-group summary { padding: 10px 8px; color: #bfc2bf; font-size: 11px; font-weight: 600; cursor: pointer; }
+      .room-shelf-group summary::marker { color: #6d777a; font-size: 9px; }
+      .room-shelf-group a { display: block; padding: 8px 9px 8px 19px; margin: 2px 0; border-left: 2px solid transparent; border-radius: 0 4px 4px 0; text-decoration: none; color: #9b9fa0; font-size: 12px; line-height: 1.3; }
+      .room-shelf-group a:hover { color: var(--text); background: #23282a; }
+      .room-shelf-group a[aria-current="location"] { border-left-color: var(--accent); background: #2b2b25; color: #edcf9e; }
+      .room-shelf-group[hidden], .room-shelf-group a[hidden], #room-no-shelves[hidden] { display: none !important; }
+      .room-footer { flex: 0 0 auto; border-top: 1px solid var(--border); padding-top: 10px; }
+      .room-footer button { padding: 8px 10px; font-size: 11px; }
+      .room-footer p { margin: 14px 10px 0; color: #707779; font-size: 9px; letter-spacing: .6px; }
+      body > header { display: grid; grid-template-columns: minmax(220px, 1fr) auto; align-items: center; gap: 20px; position: sticky; top: 0; z-index: 40; min-height: 76px; padding: 16px 32px; background: rgba(17,19,21,.96); border-bottom: 1px solid var(--border); backdrop-filter: blur(16px); }
+      .header-row { grid-column: 2; grid-row: 1; margin: 0; max-width: none; }
+      .logo, #stats, #debug-btn { display: none; }
+      .header-actions { gap: 7px; }
+      .header-actions button { padding: 8px 10px !important; border: 1px solid var(--border) !important; border-radius: 6px !important; background: transparent !important; color: #b0b5b7 !important; font: 11px/1.3 ui-sans-serif,system-ui,sans-serif !important; text-transform: none; letter-spacing: 0; }
+      .header-actions button:hover, .header-actions button.active { color: var(--accent) !important; border-color: #76603e !important; background: #25241f !important; }
+      .header-actions #random-btn { color: #171719 !important; background: #dcb67a !important; border-color: #dcb67a !important; }
+      .search-wrap { grid-column: 1; grid-row: 1; display: flex; align-items: center; gap: 0; max-width: 560px; width: 100%; margin: 0; }
+      .search-wrap input { min-width: 0; width: 100%; border: 1px solid var(--border); border-radius: 7px 0 0 7px; padding: 11px 14px; color: var(--text); background: #1b1e21; font-size: 12px; }
+      .search-wrap button { padding: 11px 13px; border: 1px solid var(--border); border-left: 0; border-radius: 0 7px 7px 0; background: #24282c; color: #cfb387; font: 12px/1.4 ui-sans-serif,system-ui,sans-serif; box-shadow: none; }
+      main { max-width: 1700px; min-width: 0; padding: 0 32px 48px; margin: 0 auto; }
+      .rack-hero, .series-feature, #jump-chips, #decade-chips, .bottom-nav { display: none !important; }
+      .desktop-welcome { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; padding: 34px 0 26px; }
+      .room-eyebrow { color: #9ba89c; font-size: 10px; letter-spacing: 1.9px; font-weight: 600; }
+      .desktop-welcome h1 { margin: 9px 0 8px; color: #efeee8; font: 42px/1.1 Georgia,'Times New Roman',serif; letter-spacing: -1.5px; }
+      .desktop-welcome h1 em { color: var(--accent); font-weight: normal; }
+      .desktop-welcome p { color: #9d9f9f; font-size: 12px; }
+      .room-today { flex-shrink: 0; padding: 10px 13px; margin-bottom: 3px; border: 1px solid var(--border); border-radius: 6px; color: #c2c9c1; text-decoration: none; font-size: 11px; }
+      .room-today:hover { border-color: #77715b; color: var(--accent); }
+      .reading-room-filters { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 0 0 20px; border-bottom: 1px solid var(--border); }
+      #format-chips { margin: 0; padding: 0; gap: 5px; background: none; border: 0; }
+      #format-chips .chip { padding: 8px 15px; font: 12px/1.4 ui-sans-serif,system-ui,sans-serif; letter-spacing: 0; text-transform: none; border: 1px solid transparent; border-radius: 6px; background: transparent; color: #a0a6a7; }
+      #format-chips .chip.active { color: #e5d9c5; background: #2e2d27; border-color: #504735; box-shadow: none; }
+      #format-chips .chip:hover { color: var(--text); background: #222629; }
+      .desktop-era { display: flex; align-items: center; gap: 8px; color: #8c9294; font-size: 11px; }
+      #desktop-era { padding: 7px 10px; border: 1px solid var(--border); border-radius: 5px; background: #191d20; color: #c7c9c5; font-size: 11px; }
+      .series-hub { display: flex; align-items: center; gap: 18px; max-width: none; padding: 17px 0 21px; margin: 0 0 18px; border: 0; border-radius: 0; background: transparent; }
+      .series-hub-head { flex: 0 0 auto; margin: 0; }
+      .series-hub-head .series-feature-kicker, .series-hub-head p, .series-hub-head > .series-feature-cta { display: none; }
+      .series-hub-head h2 { color: #899395; font: 10px/1.4 ui-sans-serif,system-ui,sans-serif; text-transform: uppercase; letter-spacing: 1.1px; }
+      .series-hub-grid { display: flex; flex-wrap: wrap; gap: 7px; }
+      .series-link { display: inline-flex; min-height: 0; padding: 7px 12px; border: 1px solid var(--border); border-radius: 20px; background: #181c1e; }
+      .series-link small, .series-link span { display: none; }
+      .series-link strong { color: #c2c8c4; font: 11px/1.4 ui-sans-serif,system-ui,sans-serif; text-transform: none; }
+      .series-link:hover { transform: none; background: #2a2c26; border-color: #6d654d; }
+      .source-pulse, .racks-panel { margin: 18px 0; }
+      #shelves { display: block; padding: 0; }
+      #continue-wrap { max-width: none; margin: 0; }
+      #shelves .shelf, #continue-wrap .shelf { margin: 0 0 30px; padding: 0 0 22px; border: 0; border-bottom: 1px solid #292d30; border-radius: 0; background: transparent; box-shadow: none; scroll-margin-top: 100px; }
+      .shelf-header { flex-wrap: nowrap; gap: 12px; padding: 0; min-height: 36px; margin-bottom: 12px; }
+      .shelf-header::before { display: none; }
+      .shelf-title::before { display: none; }
+      .shelf-title { min-width: 0; flex: 1 1 auto; color: #e9e9e2; font: 600 21px/1.25 ui-sans-serif,system-ui,sans-serif; letter-spacing: -.4px; text-transform: none; }
+      .shelf-header-actions { flex: 0 0 auto; gap: 7px; margin: 0; }
+      .shelf-count { order: -1; margin-right: 8px; padding: 0; color: #929b9a; background: none; border: 0; font: 11px/1.4 ui-sans-serif,system-ui,sans-serif; white-space: nowrap; }
+      .shelf-see-all { padding: 7px 11px; color: #d9bf93; font: 11px/1.4 ui-sans-serif,system-ui,sans-serif; text-transform: none; border: 1px solid #494431; border-radius: 5px; background: #28271f; }
+      .shelf-pin, .shelf-refresh, .shelf-nav button { width: 30px; height: 30px; padding: 0; border: 1px solid var(--border); border-radius: 5px; background: transparent; color: #a5aeac; font-size: 16px; cursor: pointer; }
+      .shelf-nav { display: flex; gap: 5px; }
+      .shelf-nav button:hover { color: var(--accent); border-color: #776142; background: #282923; }
+      .shelf-nav button:disabled { opacity: .25; cursor: default; }
+      .shelf-track { min-height: 0; gap: 19px; padding: 9px 2px 17px; overflow-x: auto; overflow-y: hidden; overscroll-behavior: auto; scrollbar-width: thin; scrollbar-color: #59605d #1e2325; scroll-padding-inline: 2px; }
+      .shelf-track::-webkit-scrollbar { display: block; height: 7px; }
+      .shelf-track::-webkit-scrollbar-track { background: #1e2325; border-radius: 9px; }
+      .shelf-track::-webkit-scrollbar-thumb { background: #59605d; border-radius: 9px; }
+      .cover-card { width: 170px; min-width: 170px; flex: 0 0 170px; transform: none !important; }
+      .shelf-track { align-items: flex-start; }
+      .cover-img-wrap { width: 170px; height: 244px; border: 1px solid #383b3b; border-radius: 5px; background: #1b1f21; box-shadow: 0 6px 14px #0005; transform: none; transition: transform .16s ease,border-color .16s ease; }
+      .cover-img-wrap img { object-fit: contain; }
+      .cover-card:hover .cover-img-wrap { transform: translateY(-4px); border-color: #ad9063; box-shadow: 0 9px 19px #0007; }
+      .cover-title { display: -webkit-box; width: 100%; margin-top: 11px; color: #e3e4dd; font-size: 13px; line-height: 1.4; font-weight: 550; -webkit-line-clamp: 2; min-height: 37px; letter-spacing: 0; }
+      .cover-title:hover { color: #edc992; }
+      .cover-badge { display: none; }
+      .cover-issue-meta { margin-top: 3px; color: #9ca69c; font: 10px/1.4 ui-sans-serif,system-ui,sans-serif; text-transform: none; letter-spacing: 0; }
+      .desktop-cover-meta { display: block; margin-top: 5px; color: #89938e; font-size: 11px; line-height: 1.4; }
+      .cover-favorite { width: 26px; height: 26px; font-size: 16px; background: #14191ce0; border-color: #ffffff30; }
+      .shelf-base { display: none; }
+      .shelf-loading, .shelf-empty { border-radius: 6px; color: var(--muted); font-size: 12px; }
+      .load-more-card { align-self: flex-start; width: 120px; min-width: 120px; height: 244px; border: 1px dashed #4a514d; border-radius: 5px; background: transparent; color: #b9b6a7; font-size: 11px; }
+      .scroll-top-btn { right: 20px; bottom: 22px; border-radius: 50%; width: 36px; height: 36px; background: #252c2c; color: #d4b47e; }
+      body.wall-mode .shelf-track { gap: 24px 18px; grid-template-columns: repeat(auto-fill,minmax(150px,1fr)); padding: 12px 0; }
+      body.wall-mode .cover-card { width: 100%; min-width: 0; }
+      body.wall-mode .cover-img-wrap { width: 100%; height: 244px; aspect-ratio: auto; }
+      body.wall-mode .shelf-nav { display: none; }
+      #library { padding-top: 28px; }
+      .desktop-library-head { padding: 8px 0 24px; }
+      .desktop-library-head h1 { margin: 10px 0 8px; color: var(--text); font: 36px/1.2 Georgia,serif; }
+      .desktop-library-head p { color: var(--muted); font-size: 12px; }
+      .lib-grid { padding: 18px 0 42px; grid-template-columns: repeat(auto-fill,minmax(170px,1fr)); }
+      .lib-card .cover-img-wrap { width: 100%; height: 244px; }
+      .issues-head h2 { font: 32px/1.15 Georgia,serif; text-transform: none; color: #eee4d0; }
+      .issues-panel { background: #191d20; border-color: #3b4140; border-radius: 12px; padding: 28px; }
+      .issues-toolbar { background: #202629; border-radius: 7px; }
+      .issues-grid { gap: 28px 20px; grid-template-columns: repeat(auto-fill,minmax(170px,1fr)); }
+      .issues-grid .cover-card, .issues-grid .cover-img-wrap { width: 100%; }
     }
+    @media (min-width: 1700px) { main { padding-inline: 48px; } body > header { padding-inline: 48px; } .cover-card { width: 184px; min-width: 184px; flex-basis: 184px; } .cover-img-wrap { width: 184px; height: 264px; } }
+    @media (prefers-reduced-motion: reduce) { .shelf-track { scroll-behavior: auto; } }
   </style>
 </head>
 <body>
+  <aside class="desktop-sidebar" id="desktop-sidebar" aria-label="Reading room navigation">
+    <a class="room-brand" href="#browse" data-desktop-nav="discover"><span class="room-brand-mark" aria-hidden="true">m</span><div><strong>Magazine Rack.</strong><small>The reading room</small></div></a>
+    <nav class="room-primary" aria-label="Your reading room">
+      <button type="button" data-desktop-nav="discover" class="active"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>Discover</button>
+      <button type="button" data-desktop-nav="library"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v18l-7-4-7 4z"/></svg>Saved issues</button>
+      <button type="button" data-desktop-nav="favorites"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 5c-3-3-7-1-8 1-2-3-6-4-8-1-4 5 3 10 8 14 5-4 12-9 8-14z"/></svg>Favorites</button>
+      <button type="button" data-desktop-nav="recent"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></svg>Recent reads</button>
+    </nav>
+    <div class="room-shelf-heading">The shelves <span>52</span></div>
+    <input id="desktop-shelf-search" type="search" placeholder="Find a shelf…" aria-label="Find a shelf" />
+    <nav id="desktop-shelf-list" aria-label="Shelf directory"></nav>
+    <div class="room-footer"><button type="button" id="desktop-manage">☷ &nbsp; Manage shelves</button><button type="button" data-desktop-nav="add">＋ &nbsp; Add an issue</button><button type="button" id="desktop-diagnostics">Source diagnostics</button><p>A LITTLE SPACE TO READ WIDELY.</p></div>
+  </aside>
   <header>
     <div class="header-row">
       <div class="logo">Magazine Rack</div>
@@ -1602,6 +1700,7 @@
 
   <main>
     <section id="browse" class="view active">
+      <div class="desktop-welcome desktop-only"><div><div class="room-eyebrow">YOUR DIGITAL NEWSSTAND</div><h1>Your next <em>good read.</em></h1><p>A little curiosity. A whole world of magazines, comics &amp; papers.</p></div><a class="room-today" href="#shelf-newspapers">On this day &nbsp; ↗</a></div>
       <div class="rack-hero">
         <div class="hero-copy">
           <div class="hero-kicker">The open stacks · a living index for curious people</div>
@@ -1634,13 +1733,13 @@
         <button type="button" class="chip" data-decade="2000-01-01 TO 2009-12-31">2000s</button>
         <button type="button" class="chip" data-decade="2010-01-01 TO 2029-12-31">2010s+</button>
       </div>
-      <div class="chip-row" id="format-chips" aria-label="Filter by format">
+      <div class="reading-room-filters"><div class="chip-row" id="format-chips" aria-label="Filter by format">
         <button type="button" class="chip active" data-format="">Everything</button>
         <button type="button" class="chip" data-format="comic">Comics</button>
         <button type="button" class="chip" data-format="magazine">Magazines</button>
         <button type="button" class="chip" data-format="paper">Papers</button>
         <button type="button" class="chip" data-format="zine">Zines</button>
-      </div>
+      </div><label class="desktop-era desktop-only">Published <select id="desktop-era" aria-label="Publication era"></select></label></div>
       <a class="series-feature" href="#shelf-batman" aria-label="Open the Batman shelf">
         <div><div class="series-feature-kicker">Character shelf · first edition</div><h2>Batman</h2><p>Detective Comics, Dark Knight, and Batman scans with readable in-app access.</p></div>
         <span class="series-feature-cta">Open shelf →</span>
@@ -1670,6 +1769,7 @@
     </section>
 
     <section id="library" class="view">
+      <div class="desktop-library-head desktop-only"><div class="room-eyebrow">YOUR PERSONAL STACK</div><h1 id="desktop-library-title">Saved issues</h1><p>A good read is worth keeping close.</p></div>
       <div class="filters" id="status-filters">
         <button class="filter-pill active" data-status="all">All</button>
         <button class="filter-pill" data-status="favorites">Favorites</button>
@@ -2751,15 +2851,26 @@
       }
     }
     function openIssuesBrowser(shelf) {
-      issuesBrowserState = { shelf: shelf, page: 1, source: '', sort: 'quality' };
+      issuesBrowserState = { shelf: shelf, page: 1, source: '', sort: 'quality', returnFocus: document.activeElement };
       var title = document.getElementById('issues-browser-title');
       if (title) title.textContent = shelf.title + ' issues';
       document.getElementById('issues-browser')?.classList.add('open');
       renderIssuesBrowser();
+      document.getElementById('issues-browser-close').focus({ preventScroll: true });
       if (!shelfState[shelf.id]?.docs.length) loadShelf(shelf, buildExtraQuery(), true).then(renderIssuesBrowser);
     }
-    document.getElementById('issues-browser-close')?.addEventListener('click', function() { document.getElementById('issues-browser')?.classList.remove('open'); });
-    document.getElementById('issues-browser')?.addEventListener('click', function(event) { if (event.target === this) this.classList.remove('open'); });
+    function closeIssuesBrowser() {
+      document.getElementById('issues-browser').classList.remove('open');
+      var focus = issuesBrowserState.returnFocus;
+      if (focus && focus.isConnected) focus.focus({ preventScroll: true });
+    }
+    document.getElementById('issues-browser-close')?.addEventListener('click', closeIssuesBrowser);
+    document.getElementById('issues-browser')?.addEventListener('click', function(event) { if (event.target === this) closeIssuesBrowser(); });
+    document.addEventListener('keydown', function(event) {
+      if (event.key !== 'Escape' || document.getElementById('reader').classList.contains('open')) return;
+      if (document.getElementById('modal').classList.contains('open')) { event.preventDefault(); closeModal(); }
+      else if (document.getElementById('issues-browser').classList.contains('open')) { event.preventDefault(); closeIssuesBrowser(); }
+    });
     document.getElementById('issues-source-filter')?.addEventListener('change', function() { issuesBrowserState.source = this.value; issuesBrowserState.page = 1; renderIssuesBrowser(); });
     document.getElementById('issues-sort')?.addEventListener('change', function() { issuesBrowserState.sort = this.value; issuesBrowserState.page = 1; renderIssuesBrowser(); });
     document.getElementById('issues-prev')?.addEventListener('click', function() { issuesBrowserState.page -= 1; renderIssuesBrowser(); });
@@ -2792,9 +2903,10 @@
             '<button type="button" class="shelf-pin' + (pinned ? ' pinned' : '') + '" data-shelf="' + shelf.id + '" title="Pin rack">' + (pinned ? '★' : '☆') + '</button>' +
             '<button type="button" class="shelf-refresh" data-shelf="' + shelf.id + '" aria-label="Refresh this shelf" title="Refresh this shelf">↻</button>' +
             '<div class="shelf-count" id="count-' + shelf.id + '"></div>' +
+            '<div class="shelf-nav"><button type="button" data-shelf-prev aria-label="Previous issues in ' + escapeHtml(shelf.title) + '" aria-controls="track-' + shelf.id + '" disabled>‹</button><button type="button" data-shelf-next aria-label="Next issues in ' + escapeHtml(shelf.title) + '" aria-controls="track-' + shelf.id + '" disabled>›</button></div>' +
           '</div>' +
         '</div>' +
-        '<div class="shelf-track" id="track-' + shelf.id + '">' +
+        '<div class="shelf-track" id="track-' + shelf.id + '" tabindex="0" role="region" aria-label="' + escapeHtml(shelf.title) + ' issues">' +
           '<div class="shelf-loading"><div class="spinner"></div>Loading...</div>' +
         '</div>' +
         '<div class="shelf-base"></div>';
@@ -2802,6 +2914,20 @@
         e.stopPropagation();
         openIssuesBrowser(shelf);
       });
+      var track = div.querySelector('.shelf-track');
+      function moveShelf(direction) {
+        var state = shelfState[shelf.id];
+        var remaining = track.scrollWidth - track.clientWidth - track.scrollLeft;
+        if (direction > 0 && remaining <= 4 && state && state.hasMore && !state.loading) {
+          loadShelf(shelf, buildExtraQuery(), false);
+          return;
+        }
+        track.scrollBy({ left: direction * Math.max(180, track.clientWidth * .85), behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+      }
+      div.querySelector('[data-shelf-prev]').addEventListener('click', function() { moveShelf(-1); });
+      div.querySelector('[data-shelf-next]').addEventListener('click', function() { moveShelf(1); });
+      track.addEventListener('scroll', function() { updateShelfNavigation(shelf.id); }, { passive: true });
+      new MutationObserver(function() { updateShelfNavigation(shelf.id); }).observe(track, { childList: true });
       div.querySelector('.shelf-refresh').addEventListener('click', function(e) {
         e.stopPropagation();
         var s = SHELVES.find(function(x) { return x.id === shelf.id; });
@@ -2847,6 +2973,18 @@
       });
       return div;
     }
+
+    function updateShelfNavigation(id) {
+      var track = document.getElementById('track-' + id);
+      var shelf = document.getElementById('shelf-' + id);
+      if (!track || !shelf) return;
+      var previous = shelf.querySelector('[data-shelf-prev]');
+      var next = shelf.querySelector('[data-shelf-next]');
+      var state = shelfState[id];
+      if (previous) previous.disabled = track.scrollLeft <= 4;
+      if (next) next.disabled = !(state && state.docs.length) || (track.scrollLeft >= track.scrollWidth - track.clientWidth - 4 && !state.hasMore);
+    }
+    window.addEventListener('resize', function() { SHELVES.forEach(function(shelf) { updateShelfNavigation(shelf.id); }); });
 
     function reorderShelvesByPin() {
       // Use the same canonical ordering used by the loader.  In particular,
@@ -3200,8 +3338,9 @@
           '<button type="button" class="cover-favorite ' + (isFavorite(id) ? 'active' : '') + '" aria-label="' + (isFavorite(id) ? 'Remove favorite' : 'Add favorite') + '">' + (isFavorite(id) ? '★' : '☆') + '</button>' +
           badge +
         '</div>' +
-           '<div class="cover-title">' + escapeHtml(title) + '</div>' +
-           (issueLine ? '<div class="cover-issue-meta">' + escapeHtml(issueLine) + '</div>' : '');
+           '<button type="button" class="cover-title" title="' + escapeHtml(title) + '">' + escapeHtml(title) + '</button>' +
+           (issueLine ? '<div class="cover-issue-meta">' + escapeHtml(issueLine) + '</div>' : '') +
+           '<div class="desktop-cover-meta">' + escapeHtml([year, accessLabel(doc)].filter(Boolean).join(' · ')) + '</div>';
 
       bindCoverFallbacks(card);
       var favorite = card.querySelector('.cover-favorite');
@@ -4704,9 +4843,11 @@
     }
 
     function createLoadMoreCard(shelfId) {
-      const card = document.createElement('div');
+      const card = document.createElement('button');
+      card.type = 'button';
       card.className = 'load-more-card';
       card.setAttribute('data-loadmore', shelfId);
+      card.setAttribute('aria-label', 'Load more issues');
       card.innerHTML = '<div>Load more</div>';
       card.addEventListener('click', function(e) {
         e.stopPropagation();
@@ -5288,6 +5429,153 @@
       }
     };
 
+    // Desktop navigation reuses the existing catalog, filters and saved views.
+    function setDesktopNavigation(name) {
+      document.getElementById('desktop-library-title').textContent = name === 'favorites' ? 'Your favorites' : 'Saved issues';
+      document.querySelectorAll('.room-primary [data-desktop-nav]').forEach(function(button) {
+        var active = button.dataset.desktopNav === name;
+        button.classList.toggle('active', active);
+        if (active) button.setAttribute('aria-current', 'page');
+        else button.removeAttribute('aria-current');
+      });
+    }
+
+    function showDesktopView(name) {
+      var view = name === 'library' || name === 'favorites' ? 'library' : name === 'add' ? 'add' : 'browse';
+      var trigger = document.querySelector('.bottom-nav button[data-view="' + view + '"]');
+      if (trigger) trigger.click();
+      if (view === 'library') {
+        var status = name === 'favorites' ? 'favorites' : 'all';
+        document.querySelector('#status-filters [data-status="' + status + '"]').click();
+      }
+      setDesktopNavigation(name);
+      window.scrollTo({ top: 0 });
+      if (name === 'recent') {
+        if (history.length) document.getElementById('continue-wrap').scrollIntoView({ block: 'start', behavior: 'smooth' });
+        else showToast('Open an issue to start your recent reads.');
+      }
+    }
+
+    function setDesktopShelf(id) {
+      document.querySelectorAll('#desktop-shelf-list a').forEach(function(link) {
+        if (link.dataset.roomShelf === id) link.setAttribute('aria-current', 'location');
+        else link.removeAttribute('aria-current');
+      });
+    }
+
+    function navigateDesktopShelf(id) {
+      var shelf = SHELVES.find(function(item) { return item.id === id; });
+      if (!shelf) return;
+      // A directory selection must never jump to an invisible destination.
+      if (prefs.hidden[id]) { prefs.hidden[id] = false; savePrefs(); applyRackVisibility(); buildRacksPanel(); reorderShelvesByPin(); }
+      if (!shelfMatchesFormat(shelf)) document.querySelector('#format-chips [data-format=""]').click();
+      document.querySelector('.bottom-nav button[data-view="browse"]').click();
+      var state = shelfState[id];
+      if (state && !state.docs.length && !state.loading) {
+        state._kicked = true;
+        if (hydrateShelfSnapshot(shelf, buildExtraQuery())) state._hydrated = false;
+        else loadShelf(shelf, buildExtraQuery(), true);
+      }
+      attachInfiniteScroll(id);
+      setDesktopNavigation('discover');
+      setDesktopShelf(id);
+      var target = document.getElementById('shelf-' + id);
+      if (target) target.scrollIntoView({ block: 'start', behavior: 'instant' });
+    }
+
+    function buildDesktopDirectory() {
+      var groups = [
+        { id: 'characters', title: 'Characters & series', open: true, shelves: [] },
+        { id: 'comics', title: 'Comics & manga', open: true, shelves: [] },
+        { id: 'magazines', title: 'Magazines & zines', open: false, shelves: [] },
+        { id: 'papers', title: 'Newspapers', open: false, shelves: [] },
+        { id: 'sources', title: 'Partner libraries', open: false, shelves: [] },
+        { id: 'restricted', title: 'Restricted · 18+', open: false, shelves: [] }
+      ];
+      SHELVES.forEach(function(shelf) {
+        var id = isAdultShelfId(shelf.id) ? 'restricted' : ['batman', 'spiderman', 'superman', 'xmen', 'archie'].indexOf(shelf.id) !== -1 ? 'characters' : shelf.source && shelf.id !== 'manga' && shelf.id !== 'comicbookplus' ? 'sources' : shelf.newspaperOnly ? 'papers' : shelfFormat(shelf) === 'comic' || shelf.id === 'manga' ? 'comics' : 'magazines';
+        groups.find(function(group) { return group.id === id; }).shelves.push(shelf);
+      });
+      document.getElementById('desktop-shelf-list').innerHTML = groups.map(function(group) {
+        return '<details class="room-shelf-group"' + (group.open ? ' open' : '') + '><summary>' + escapeHtml(group.title) + '</summary>' + group.shelves.map(function(shelf) {
+          return '<a href="#shelf-' + shelf.id + '" data-room-shelf="' + shelf.id + '">' + escapeHtml(shelf.title) + '</a>';
+        }).join('') + '</details>';
+      }).join('') + '<p id="room-no-shelves" hidden>No matching shelves.</p>';
+    }
+    buildDesktopDirectory();
+    var previousShelfSearch = '';
+    document.getElementById('desktop-shelf-search').addEventListener('input', function() {
+      var query = this.value.trim().toLowerCase();
+      var count = 0;
+      document.querySelectorAll('.room-shelf-group').forEach(function(group) {
+        if (query && !previousShelfSearch) group.dataset.savedOpen = String(group.open);
+        var matches = 0;
+        group.querySelectorAll('a').forEach(function(link) {
+          link.hidden = !!query && link.textContent.toLowerCase().indexOf(query) === -1;
+          if (!link.hidden) matches++;
+        });
+        group.hidden = !matches;
+        if (query) group.open = true;
+        else if (previousShelfSearch) group.open = group.dataset.savedOpen === 'true';
+        count += matches;
+      });
+      document.getElementById('room-no-shelves').hidden = count > 0;
+      previousShelfSearch = query;
+    });
+    document.getElementById('desktop-shelf-list').addEventListener('click', function(event) {
+      var link = event.target.closest('a[data-room-shelf]');
+      if (!link) return;
+      event.preventDefault();
+      navigateDesktopShelf(link.dataset.roomShelf);
+    });
+    document.querySelectorAll('[data-desktop-nav]').forEach(function(button) {
+      button.addEventListener('click', function(event) { event.preventDefault(); showDesktopView(this.dataset.desktopNav); });
+    });
+    document.querySelectorAll('.bottom-nav button').forEach(function(button) {
+      button.addEventListener('click', function() { setDesktopNavigation(this.dataset.view === 'browse' ? 'discover' : this.dataset.view); });
+    });
+    document.getElementById('desktop-manage').addEventListener('click', function() {
+      showDesktopView('discover');
+      if (!document.getElementById('racks-panel').classList.contains('open')) document.getElementById('racks-btn').click();
+      document.getElementById('racks-panel').scrollIntoView({ block: 'start' });
+    });
+    document.getElementById('desktop-diagnostics').addEventListener('click', function() { document.getElementById('debug-btn').click(); });
+    document.querySelectorAll('.series-link,.room-today').forEach(function(link) {
+      link.addEventListener('click', function(event) {
+        if (!window.matchMedia('(min-width: 1100px)').matches) return;
+        event.preventDefault(); navigateDesktopShelf(this.hash.replace('#shelf-', ''));
+      });
+    });
+    var eraSelect = document.getElementById('desktop-era');
+    document.querySelectorAll('#decade-chips button').forEach(function(chip) {
+      var option = document.createElement('option'); option.value = chip.dataset.decade; option.textContent = chip.textContent; eraSelect.appendChild(option);
+      chip.addEventListener('click', function() { eraSelect.value = this.dataset.decade; });
+    });
+    eraSelect.addEventListener('change', function() {
+      var value = this.value;
+      var chip = Array.from(document.querySelectorAll('#decade-chips button')).find(function(button) { return button.dataset.decade === value; });
+      if (chip) chip.click();
+    });
+    function updateDesktopLabels() {
+      var desktop = window.matchMedia('(min-width: 1100px)').matches;
+      document.getElementById('wall-btn').textContent = desktop ? prefs.wall ? 'Shelf view' : 'Grid view' : 'Wall';
+      document.getElementById('wall-btn').setAttribute('aria-pressed', String(!!prefs.wall));
+      document.getElementById('racks-btn').textContent = desktop ? 'Shelves' : 'Racks';
+      document.getElementById('random-btn').textContent = desktop ? 'Random issue' : 'Random';
+      document.getElementById('search-btn').textContent = desktop ? 'Search' : 'Go';
+    }
+    updateDesktopLabels();
+    window.addEventListener('resize', updateDesktopLabels);
+    document.getElementById('wall-btn').addEventListener('click', updateDesktopLabels);
+    if ('IntersectionObserver' in window) {
+      var desktopLocationObserver = new IntersectionObserver(function(entries) {
+        if (!window.matchMedia('(min-width: 1100px)').matches) return;
+        var visible = entries.filter(function(entry) { return entry.isIntersecting; }).sort(function(a, b) { return a.boundingClientRect.top - b.boundingClientRect.top; });
+        if (visible.length) setDesktopShelf(visible[0].target.id.replace('shelf-', ''));
+      }, { rootMargin: '-90px 0px -60% 0px', threshold: 0 });
+      document.querySelectorAll('#shelves > .shelf').forEach(function(shelf) { desktopLocationObserver.observe(shelf); });
+    }
+
     // Initial load
     renderContinueReading();
     loadAllShelves();
@@ -5305,6 +5593,7 @@
 
     // Detail
     function openDetail(doc, contextDocs) {
+      modalReturnFocus = document.activeElement;
       if (doc && doc.setup) {
         if (doc.source === 'europeana') window.__setEuropeanaKey();
         if (doc.source === 'dpla') window.__setDplaKey();
@@ -5358,6 +5647,7 @@
       document.getElementById('modal').classList.add('open');
 
       const detailRead = document.getElementById('detail-read');
+      document.getElementById('modal-close').focus({ preventScroll: true });
       if (detailRead) detailRead.addEventListener('click', () => {
         const existing = library.find(b => b.iaId === id || b.identifier === id || b.locUrl === id);
         if (existing && existing.status === 'want') {
@@ -6199,9 +6489,8 @@
       };
       updateOpenLibraryAction(null);
       updateReaderNavigation();
-      if (priorFocus && priorFocus.isConnected) {
-        try { priorFocus.focus(); } catch (e) {}
-      }
+      var focus = priorFocus && priorFocus.isConnected && priorFocus.getClientRects().length ? priorFocus : document.querySelector('#issues-browser.open #issues-browser-close') || document.getElementById('global-search');
+      if (focus) { try { focus.focus({ preventScroll: true }); } catch (e) {} }
     }
 
     function readerArchiveUrl() {
@@ -6466,8 +6755,12 @@
       }
     });
 
+    var modalReturnFocus = null;
     function closeModal() {
+      var wasOpen = document.getElementById('modal').classList.contains('open');
       document.getElementById('modal').classList.remove('open');
+      if (wasOpen && modalReturnFocus && modalReturnFocus.isConnected) modalReturnFocus.focus({ preventScroll: true });
+      modalReturnFocus = null;
     }
     document.getElementById('modal-close').addEventListener('click', closeModal);
     document.getElementById('modal').addEventListener('click', e => {
@@ -6520,7 +6813,7 @@
     // PWA: register the hosted shell worker. Provider content and API
     // responses stay network-only so stale scans never masquerade as live.
     if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0) {
-      navigator.serviceWorker.register('./sw.js?v=22').catch(function() {});
+      navigator.serviceWorker.register('./sw.js?v=23').catch(function() {});
     }
   </script>
 </body>

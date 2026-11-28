@@ -29,6 +29,7 @@ const failures = [];
 let testCount = 0;
 
 async function test(name, run, options = {}) {
+  if (process.env.RUNTIME_TEST_FILTER && !name.includes(process.env.RUNTIME_TEST_FILTER)) return;
   testCount++;
   const context = await browser.newContext({ serviceWorkers: 'block' });
   const page = await context.newPage();
@@ -78,6 +79,139 @@ async function test(name, run, options = {}) {
 }
 
 try {
+  await test('desktop shelf arrows move covers and normal wheel scrolling still moves the page', async page => {
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.evaluate(async () => {
+      const docs = Array.from({ length: 20 }, (_, i) => ({ ...fixtureDocs[0], identifier: 'nintendo-' + (i + 1), title: 'Nintendo Power #' + (i + 1) }));
+      fetchShelfPage = async () => ({ docs, numFound: 20 });
+      await loadShelf(fixtureShelf, '', true);
+    });
+    await page.locator('#shelf-gaming').scrollIntoViewIfNeeded();
+    await page.locator('#shelf-gaming [data-shelf-next]').click({ timeout: 1500 });
+    await page.waitForFunction(() => document.getElementById('track-gaming').scrollLeft > 100, null, { timeout: 1500 });
+    await page.locator('#shelf-gaming [data-shelf-prev]').click();
+    await page.waitForFunction(() => document.getElementById('track-gaming').scrollLeft < 5);
+    const bounds = await page.locator('#track-gaming').boundingBox();
+    const before = await page.evaluate(() => document.scrollingElement.scrollTop);
+    await page.mouse.move(bounds.x + 200, Math.min(bounds.y + 80, 900));
+    await page.mouse.wheel(0, 600);
+    await page.waitForFunction(y => document.scrollingElement.scrollTop > y + 100, before);
+    assert.ok(await page.locator('#shelf-gaming [data-shelf-prev]').isDisabled());
+  });
+
+  await test('desktop shelf search finds and navigates to a lower rack', async page => {
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.locator('#desktop-shelf-search').fill('train', { timeout: 1500 });
+    assert.equal(await page.locator('#desktop-shelf-list a:visible').count(), 1);
+    await page.locator('#desktop-shelf-list a:visible').filter({ hasText: 'Train Magazines' }).click();
+    await page.waitForFunction(() => {
+      const top = document.getElementById('shelf-trains').getBoundingClientRect().top;
+      return top >= 60 && top < 180;
+    });
+    assert.equal(await page.locator('#desktop-shelf-list a[aria-current="location"]').getAttribute('href'), '#shelf-trains');
+  });
+
+  await test('desktop Favorites and Discover reuse the working views and the sidebar hides on phones', async page => {
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.evaluate(() => {
+      favorites = [fixtureDocs[0]];
+      library = [{ id: 'saved-only', title: 'My saved magazine', status: 'want', source: 'ia', iaId: 'saved-magazine' }];
+    });
+    await page.locator('[data-desktop-nav="favorites"]').click({ timeout: 1500 });
+    assert.equal(await page.locator('#library').evaluate(el => el.classList.contains('active')), true);
+    assert.equal(await page.locator('[data-status="favorites"]').evaluate(el => el.classList.contains('active')), true);
+    assert.match(await page.locator('#library-grid').innerText(), /Nintendo Power/);
+    await page.locator('[data-desktop-nav="library"]').click();
+    assert.match(await page.locator('#library-grid').innerText(), /My saved magazine/);
+    assert.doesNotMatch(await page.locator('#library-grid').innerText(), /Nintendo Power/);
+    await page.locator('.room-primary [data-desktop-nav="discover"]').click();
+    assert.equal(await page.locator('#browse').evaluate(el => el.classList.contains('active')), true);
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert.equal(await page.locator('#desktop-sidebar').isVisible(), false);
+    assert.equal(await page.locator('.bottom-nav').isVisible(), true);
+  });
+
+  await test('a short hydrated shelf can load the next page using its arrow', async page => {
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await page.evaluate(() => {
+      localStorage.setItem(shelfSnapshotKey(fixtureShelf, ''), JSON.stringify({ savedAt: Date.now(), total: 60, docs: fixtureDocs }));
+      hydrateShelfSnapshot(fixtureShelf, '');
+      fetchShelfPage = async (shelf, page) => ({ docs: fixtureDocs.map((doc, i) => ({ ...doc, identifier: 'nintendo-page-' + page + '-' + i, title: 'Nintendo Power #' + (page * 2 + i) })), numFound: 60 });
+    });
+    await page.locator('#shelf-gaming [data-shelf-next]').click();
+    await page.waitForFunction(() => shelfState.gaming.docs.length === 4);
+    assert.ok(await page.locator('#shelf-gaming [data-shelf-next]').isDisabled());
+  });
+
+  await test('desktop directory navigation reveals hidden and format-excluded shelves from Saved', async page => {
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.evaluate(() => { prefs.hidden.trains = true; currentFormat = 'paper'; applyRackVisibility(); });
+    await page.locator('[data-desktop-nav="library"]').click();
+    await page.locator('#desktop-shelf-search').fill('train');
+    await page.locator('#desktop-shelf-list a:visible').click();
+    await page.waitForFunction(() => document.getElementById('shelf-trains').getBoundingClientRect().top < 180, null, { timeout: 2500 }).catch(async () => { throw new Error(JSON.stringify(await page.evaluate(() => ({ top: document.getElementById('shelf-trains').getBoundingClientRect().top, classes: document.getElementById('shelf-trains').className, format: currentFormat, view: document.querySelector('.view.active')?.id, scroll: document.scrollingElement.scrollTop })))); });
+    const result = await page.evaluate(() => ({ view: document.getElementById('browse').classList.contains('active'), hidden: prefs.hidden.trains, matches: shelfMatchesFormat(SHELVES.find(s => s.id === 'trains')), visible: document.getElementById('shelf-trains').getBoundingClientRect().height > 0 }));
+    assert.deepEqual(result, { view: true, hidden: false, matches: true, visible: true });
+  });
+
+  await test('desktop directory loads a hidden shelf and preserves restricted-last order', async page => {
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.evaluate(() => {
+      window.trainLoadCalls = 0;
+      fetchShelfPage = async shelf => { if (shelf.id === 'trains') trainLoadCalls++; return { docs: [{ source: 'ia', identifier: 'train-magazine-1', title: 'Trains Magazine #1', subject: ['railroad magazines'], imagecount: 80 }], numFound: 1 }; };
+    });
+    await page.locator('#desktop-shelf-search').fill('train');
+    await page.locator('#desktop-shelf-list a:visible').click();
+    await page.waitForFunction(() => trainLoadCalls > 0 && shelfState.trains.docs.length > 0, null, { timeout: 2000 });
+    const tail = await page.evaluate(() => [...document.querySelectorAll('#shelves > .shelf:not(.is-hidden-rack):not(.is-filtered-rack)')].slice(-2).map(el => el.id));
+    assert.deepEqual(tail, ['shelf-adult-mags', 'shelf-adult-comics']);
+  }, { storage: { 'magazine-rack-prefs-v1': '{"wall":false,"hidden":{"trains":true},"pinned":{}}' } });
+
+  await test('desktop and breakpoint layouts keep the document inside the viewport', async page => {
+    for (const width of [1099, 1100, 1280, 1440, 1920]) {
+      await page.setViewportSize({ width, height: 900 });
+      const result = await page.evaluate(() => ({ viewport: innerWidth, width: document.documentElement.scrollWidth, sidebar: getComputedStyle(document.getElementById('desktop-sidebar')).display !== 'none' }));
+      assert.ok(result.width <= width + 2, JSON.stringify(result));
+      assert.equal(result.sidebar, width >= 1100);
+    }
+  });
+
+  await test('an issue can open from the keyboard and PageDown still scrolls after closing it', async page => {
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.evaluate(() => loadShelf(fixtureShelf, '', true));
+    await page.locator('#track-gaming .cover-title').first().focus();
+    await page.keyboard.press('Enter');
+    assert.equal(await page.locator('#modal').evaluate(el => el.classList.contains('open')), true);
+    await page.locator('#modal-close').click();
+    await page.locator('#track-gaming').focus();
+    const before = await page.evaluate(() => document.scrollingElement.scrollTop);
+    await page.keyboard.press('PageDown');
+    await page.waitForFunction(y => document.scrollingElement.scrollTop > y + 100, before);
+  });
+
+  await test('keyboard reading returns to the grid and Escape releases page scrolling', async page => {
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.evaluate(async () => {
+      const shelf = SHELVES.find(s => s.id === 'comicbookplus');
+      const doc = { source: 'comicbookplus', identifier: 'comicbookplus:77', title: 'Demo Comics #1', pages: 32, readerKind: 'sequential-images', readable: true, access: 'full', viewerBase: 'https://box01.comicbookplus.com/viewer/aa/aabb' };
+      fetchShelfPage = async () => ({ docs: [doc], numFound: 1 });
+      await loadShelf(shelf, '', true);
+    });
+    await page.locator('#shelf-comicbookplus .shelf-see-all').click();
+    await page.locator('#issues-grid .cover-title').first().focus();
+    await page.keyboard.press('Enter');
+    assert.equal(await page.evaluate(() => !!document.activeElement.closest('#modal')), true, 'details must receive keyboard focus');
+    await page.locator('#detail-read').click();
+    await page.frameLocator('#reader-frame').locator('#page-status').waitFor();
+    await page.locator('#reader-close').click();
+    assert.equal(await page.evaluate(() => !!document.activeElement.closest('#issues-browser.open')), true, 'closing reader must restore visible grid focus');
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('#issues-browser').evaluate(el => el.classList.contains('open')), false);
+    const before = await page.evaluate(() => document.scrollingElement.scrollTop);
+    await page.keyboard.press('PageDown');
+    await page.waitForFunction(y => document.scrollingElement.scrollTop > y + 100, before);
+  });
+
   for (const [name, options] of [
     ['invalid saved JSON', { storage: { 'magazine-rack-history-v1': '{broken json' } }],
     ['null legacy preferences', { storage: { 'magazine-rack-prefs-v1': 'null' } }],

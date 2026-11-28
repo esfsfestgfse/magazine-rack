@@ -64,5 +64,5 @@ if (!catalogRoute.includes("searchParams.get('refresh') === '1'") || !catalogRou
   throw new Error('API release gate failed: forced refresh path is missing');
 }
 const serviceWorker = readFileSync(join(root, 'apps/web/sw.js'), 'utf8');
-if (!serviceWorker.includes('magazine-rack-shell-v22')) throw new Error('Service worker cache version was not bumped');
+if (!serviceWorker.includes('magazine-rack-shell-v23')) throw new Error('Service worker cache version was not bumped');
 console.log('Release gate checks passed (canonical root, serialized loading, and source quality guards).');

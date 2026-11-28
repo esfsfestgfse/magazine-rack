@@ -24,7 +24,12 @@ if (blockStorageWrites) await context.addInitScript(() => {
 const page = await context.newPage();
 page.setDefaultTimeout(15_000);
 if (preview) await page.route(url => url.origin === target.origin && (url.pathname === target.pathname || url.pathname.endsWith('/index.html')), route => route.fulfill({ contentType: 'text/html', path: resolve('apps/web/index.html') }));
-const report = { ok: false, targetUrl: target.href, release, blockStorageWrites, stages: [], pageErrors: [], failures: [] };
+const report = { ok: false, targetUrl: target.href, release, blockStorageWrites, stages: [], pageErrors: [], sourceFailures: [], failures: [] };
+page.on('response', async response => {
+  const url = new URL(response.url());
+  if (url.pathname !== '/api/media' || response.ok()) return;
+  try { const body = await response.json(); report.sourceFailures.push({ source: url.searchParams.get('source'), status: response.status(), code: body.error }); } catch {}
+});
 const startupImages = [];
 page.on('request', request => { if (request.resourceType() === 'image') startupImages.push(request.url()); });
 page.on('pageerror', (error) => report.pageErrors.push(error.message));
@@ -147,6 +152,41 @@ async function refreshShelf(id) {
   }
 }
 
+async function checkDesktop() {
+  for (const width of [1280, 1440, 1920]) {
+    await page.setViewportSize({ width, height: width === 1920 ? 1080 : 1000 });
+    await page.keyboard.press('Control+Home');
+    await page.waitForFunction(() => document.scrollingElement.scrollTop < 5);
+    const layout = await page.evaluate(() => ({
+      width: document.documentElement.scrollWidth, viewport: innerWidth,
+      sidebar: document.getElementById('desktop-sidebar').getBoundingClientRect().width,
+      firstShelfTop: document.getElementById('shelf-manga').getBoundingClientRect().top,
+      coverFit: getComputedStyle(document.querySelector('#shelf-manga img')).objectFit
+    }));
+    assert.ok(layout.width <= width + 2, `desktop document overflows: ${JSON.stringify(layout)}`);
+    assert.equal(layout.sidebar, 224);
+    assert.ok(layout.firstShelfTop < 500, 'desktop decoration pushes covers below the first screen');
+    assert.equal(layout.coverFit, 'contain', 'desktop covers crop the scanned issue');
+    await page.screenshot({ path: resolve(artifacts, `desktop-${width}.png`) });
+    report.stages.push({ stage: `desktop-${width}`, layout });
+  }
+  const track = page.locator('#track-manga');
+  await page.locator('#shelf-manga [data-shelf-next]').click();
+  await page.waitForFunction(() => document.getElementById('track-manga').scrollLeft > 100);
+  await page.locator('#shelf-manga [data-shelf-prev]').click();
+  await page.waitForFunction(() => document.getElementById('track-manga').scrollLeft < 5);
+  const before = await page.evaluate(() => document.scrollingElement.scrollTop);
+  const bounds = await track.boundingBox();
+  await page.mouse.move(bounds.x + 150, bounds.y + 80);
+  await page.mouse.wheel(0, 600);
+  await page.waitForFunction(y => document.scrollingElement.scrollTop > y + 100, before);
+  await page.locator('#desktop-shelf-search').fill('train');
+  assert.equal(await page.locator('#desktop-shelf-list a:visible').count(), 1);
+  await page.locator('#desktop-shelf-list a:visible').click();
+  await page.waitForFunction(() => Math.abs(document.getElementById('shelf-trains').getBoundingClientRect().top - 100) < 5);
+  report.stages.push({ stage: 'desktop-navigation', arrows: true, wheel: true, lowerShelf: 'trains' });
+}
+
 async function checkMobile(label) {
   const metrics = await page.evaluate(() => {
     const nav = document.querySelector('.bottom-nav');
@@ -181,23 +221,41 @@ async function exerciseReader() {
   await page.locator('#reader.open').waitFor({ state: 'visible' });
   assert.equal(await page.evaluate(() => String(readerState.doc.identifier || readerState.doc.id)), expected, 'reader opened a different issue');
   const frame = page.frameLocator('#reader-frame');
+  async function assertScanAvailable() {
+    if (await frame.locator('#page-image').evaluate(img => img.complete && img.naturalWidth > 0)) return;
+    const src = await frame.locator('#page-image').getAttribute('src');
+    try {
+      const response = await context.request.get(src, { timeout: 10_000 });
+      const body = await response.json();
+      report.sourceFailures.push({ source: 'comicbookplus', status: response.status(), code: body.error });
+    } catch (error) { report.sourceFailures.push({ source: 'comicbookplus', code: error.message }); }
+    throw new Error(`Live comic scan unavailable: ${JSON.stringify(report.sourceFailures.slice(-3))}`);
+  }
+  let readingFailure = null;
+  let beforeStatus = '';
+  let current = 0;
+  let total = 0;
+  try {
   await frame.locator('#page-image').waitFor({ state: 'visible' });
   await page.waitForFunction(() => {
     const image = document.getElementById('reader-frame').contentDocument?.getElementById('page-image');
-    return image?.complete && image.naturalWidth > 0;
+    return (image?.complete && image.naturalWidth > 0) || document.getElementById('reader-frame').contentDocument?.querySelector('#page-message.show');
   }, null, { timeout: 30_000 });
+  await assertScanAvailable();
   assert.equal(await frame.locator('#page-title').textContent(), title, 'embedded reader selected the wrong title');
   const before = await frame.locator('#page-image').getAttribute('src');
-  const beforeStatus = await frame.locator('#page-status').textContent();
-  const [current, total] = beforeStatus.split('/').map(Number);
+  beforeStatus = await frame.locator('#page-status').textContent();
+  [current, total] = beforeStatus.split('/').map(Number);
   assert.ok(total > 1 && current < total, 'selected comic exposes no next scan page');
   await frame.locator('#page-next').click();
   await page.waitForFunction(({ source, next }) => {
     const doc = document.getElementById('reader-frame').contentDocument;
     const image = doc?.getElementById('page-image');
-    return image?.getAttribute('src') !== source && image?.complete && image.naturalWidth > 0 &&
-      Number(doc.getElementById('page-status').textContent.split('/')[0]) === next;
+    return doc?.querySelector('#page-message.show') || (image?.getAttribute('src') !== source && image?.complete && image.naturalWidth > 0 &&
+      Number(doc.getElementById('page-status').textContent.split('/')[0]) === next);
   }, { source: before, next: current + 1 }, { timeout: 30_000 });
+  await assertScanAvailable();
+  } catch (error) { readingFailure = error; }
   await checkMobile('mobile-reader-390');
   await page.setViewportSize({ width: 320, height: 740 });
   await checkMobile('mobile-reader-320');
@@ -207,10 +265,11 @@ async function exerciseReader() {
   assert.ok(nextId && nextId !== expected, 'reader has no distinct adjacent issue');
   await page.locator(direction === 1 ? '#reader-next' : '#reader-prev').click();
   await page.waitForFunction((id) => readerState.doc.identifier === id && document.getElementById('reader-frame').getAttribute('srcdoc')?.includes('page-image'), nextId);
-  report.stages.push({ stage: 'reader-actions', selected: expected, pageBefore: beforeStatus, pageAfter: `${current + 1} / ${total}`, adjacent: nextId });
+  report.stages.push({ stage: 'reader-actions', selected: expected, reading: readingFailure ? 'failed' : 'verified', pageBefore: beforeStatus, pageAfter: readingFailure ? null : `${current + 1} / ${total}`, adjacent: nextId });
   await page.locator('#reader-close').click();
   await page.locator('#reader.open').waitFor({ state: 'hidden' });
   await checkMobile('mobile-browse-320');
+  if (readingFailure) throw readingFailure;
 }
 
 try {
@@ -229,6 +288,7 @@ try {
   }, null, { timeout: 20_000 });
   report.stages.push({ stage: 'visible-covers', startupImageRequests: startupImages.length, loaded: true });
   await page.screenshot({ path: resolve(artifacts, 'desktop-covers.png') });
+  await checkDesktop();
   const saved = await page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith('mr:shelf-snapshot:') && JSON.parse(localStorage.getItem(key))?.docs?.length));
   if (blockStorageWrites) assert.equal(saved.length, 0, 'the blocked-storage scenario unexpectedly persisted a snapshot');
   else assert.ok(saved.length > 0, 'cold load did not persist shelf snapshots');
