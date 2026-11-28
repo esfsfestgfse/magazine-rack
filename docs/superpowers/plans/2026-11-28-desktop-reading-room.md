@@ -40,10 +40,11 @@
 
 ### Task 3: Verification and publication
 
-- [x] Run `pnpm check` and `pnpm test:browser` — 21 backend resilience and 35 browser regressions pass.
+- [x] Run `pnpm check` and `pnpm test:browser` — 21 backend resilience checks and desktop/mobile browser regressions pass.
 - [x] Run the deployed smoke using local HTML against real production data, including 320/390px reader checks — layouts, shelves and navigation pass; upstream comic reading failure remains reported below.
-- [ ] Bump the service-worker version, commit and push through GitHub main.
-- [ ] Verify CI, Pages, Worker and the post-release smoke, then inspect the actual updated desktop tab.
+- [x] Bump the service-worker version, commit and push through GitHub main.
+- [x] Verify CI, Pages, Worker and the post-release smoke — CI, build and publication pass; the strict live reading check reports the upstream error below.
+- [ ] Inspect the actual updated desktop tab after the final short-window adjustment.
 
 Ruling: use the approved dark direction and proceed without another approval round, following the user's standing delegation to design, implement and publish.
 
@@ -60,3 +61,11 @@ Live QA limitation: the unchanged production image endpoint returns
 navigation, cover-layout and mobile geometry checks passed; the strict reading
 availability assertion still fails. Do not relax that assertion or describe the
 full live smoke as passing. This UI release does not change providers or queries.
+
+The published `f30f563` smoke confirmed 52 populated shelves, visible covers,
+three desktop widths, arrows/wheel/directory navigation and 320/390px reader
+geometry. Its source failure was explicitly `media_upstream_403`.
+
+Ruling: add a compact layout for desktop windows at most 800px high. A reproduced
+1280×720 test placed the first issue's access label below the screen; compact
+header spacing now keeps the full first card visible without shrinking covers.

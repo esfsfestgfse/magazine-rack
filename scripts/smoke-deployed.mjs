@@ -154,7 +154,7 @@ async function refreshShelf(id) {
 
 async function checkDesktop() {
   for (const width of [1280, 1440, 1920]) {
-    await page.setViewportSize({ width, height: width === 1920 ? 1080 : 1000 });
+    await page.setViewportSize({ width, height: width === 1280 ? 720 : width === 1920 ? 1080 : 1000 });
     await page.keyboard.press('Control+Home');
     await page.waitForFunction(() => document.scrollingElement.scrollTop < 5);
     const layout = await page.evaluate(() => ({

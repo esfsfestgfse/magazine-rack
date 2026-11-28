@@ -176,6 +176,17 @@ try {
     }
   });
 
+  await test('short desktop windows show the first cover and its access label together', async page => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.evaluate(async () => {
+      fetchShelfPage = async () => ({ docs: [{ source: 'ia', identifier: 'manga-issue-1', title: 'An unusually long Manga series title for the desktop reading room #1', subject: ['manga'], date: '1999-01-01', imagecount: 100 }], numFound: 1 });
+      await loadShelf(SHELVES.find(s => s.id === 'manga'), '', true);
+      window.scrollTo(0, 0);
+    });
+    const bottom = await page.locator('#track-manga .desktop-cover-meta').first().evaluate(el => el.getBoundingClientRect().bottom);
+    assert.ok(bottom <= 712, `first cover access label is below the short desktop viewport: ${bottom}`);
+  });
+
   await test('an issue can open from the keyboard and PageDown still scrolls after closing it', async page => {
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.evaluate(() => loadShelf(fixtureShelf, '', true));

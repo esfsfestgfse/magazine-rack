@@ -1663,6 +1663,18 @@
       .issues-grid .cover-card, .issues-grid .cover-img-wrap { width: 100%; }
     }
     @media (min-width: 1700px) { main { padding-inline: 48px; } body > header { padding-inline: 48px; } .cover-card { width: 184px; min-width: 184px; flex-basis: 184px; } .cover-img-wrap { width: 184px; height: 264px; } }
+    @media (min-width: 1100px) and (max-height: 800px) {
+      .desktop-welcome { padding: 22px 0 16px; }
+      .desktop-welcome h1 { font-size: 36px; }
+      .reading-room-filters { padding-bottom: 14px; }
+      .series-hub { padding-block: 12px; margin-bottom: 8px; }
+      .desktop-sidebar { padding-top: 20px; }
+      .room-brand { padding-bottom: 20px; }
+      .room-primary { gap: 0; padding-bottom: 12px; }
+      .room-primary button { padding-block: 9px; }
+      .room-shelf-heading { padding-top: 14px; }
+      .room-footer p { display: none; }
+    }
     @media (prefers-reduced-motion: reduce) { .shelf-track { scroll-behavior: auto; } }
   </style>
 </head>
@@ -6813,7 +6825,7 @@
     // PWA: register the hosted shell worker. Provider content and API
     // responses stay network-only so stale scans never masquerade as live.
     if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0) {
-      navigator.serviceWorker.register('./sw.js?v=23').catch(function() {});
+      navigator.serviceWorker.register('./sw.js?v=24').catch(function() {});
     }
   </script>
 </body>
